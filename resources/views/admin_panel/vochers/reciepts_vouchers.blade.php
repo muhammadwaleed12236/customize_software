@@ -782,6 +782,9 @@ $(document).ready(function () {
 
         // Single form submit validation
         $('#receiptForm').on('submit', function () {
+            if ($(this).data('submitting')) {
+                return false;
+            }
             var total = 0;
             var refVal = $('#singleVoucherRef').val() || '';
             $('.singleRowRef').val(refVal);
@@ -798,6 +801,8 @@ $(document).ready(function () {
             }
 
             $('#totalAmount').val(total.toFixed(2));
+            $(this).data('submitting', true);
+            $(this).find('button[type="submit"]').prop('disabled', true).text('Saving...');
             return true;
         });
 
@@ -1108,6 +1113,9 @@ $(document).ready(function () {
 
     // ─── FORM SUBMIT VALIDATION ──────────────────────────────────────────────
     $('#receiptForm').on('submit', function () {
+        if ($(this).data('submitting')) {
+            return false;
+        }
         var partyTotal   = 0;
         var accountTotal = 0;
 
@@ -1134,6 +1142,8 @@ $(document).ready(function () {
             return false;
         }
 
+        $(this).data('submitting', true);
+        $(this).find('button[type="submit"]').prop('disabled', true).text('Saving...');
         return true;
     });
 

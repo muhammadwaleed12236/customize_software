@@ -112,57 +112,17 @@ class WarehouseSelectionService
                 continue;
             }
 
-            /**
-             * Update Warehouse Stock
-             */
-            $warehouseStock = WarehouseStock::lockForUpdate()
-                ->where('product_id', $productId)
+            $saleBranchId = (int) (\App\Models\Sale::where('id', $saleId)->value('branch_id') ?? 1);
+            $whBranchId = (int) (WarehouseStock::where('product_id', $productId)
                 ->where('warehouse_id', $warehouseId)
-                ->first();
+                ->value('branch_id') ?? $saleBranchId);
 
-            if ($warehouseStock) {
-                $oldQty = $warehouseStock->quantity;
-                $warehouseStock->quantity -= $qtyToDeduct;
-                $warehouseStock->save();
-
-                Log::info('Updated warehouse stock', [
-                    'warehouse_id' => $warehouseId,
-                    'warehouse_name' => $warehouseName,
-                    'product_id' => $productId,
-                    'old_qty' => $oldQty,
-                    'deducted' => $qtyToDeduct,
-                    'new_qty' => $warehouseStock->quantity
-                ]);
-            }
-
-            /**
-             * Update Main Stock (Stock In-Hand)
-             */
-            $mainStock = Stock::lockForUpdate()
-                ->where('product_id', $productId)
-                ->first();
-
-            if ($mainStock) {
-                $oldStockQty = $mainStock->qty;
-                $mainStock->qty -= $qtyToDeduct;
-                $mainStock->save();
-
-                Log::info('Updated main stock', [
-                    'product_id' => $productId,
-                    'old_qty' => $oldStockQty,
-                    'deducted' => $qtyToDeduct,
-                    'new_qty' => $mainStock->qty
-                ]);
-            } else {
-                // Create new stock record if doesn't exist
-                Stock::create([
-                    'branch_id' => 1,
-                    'warehouse_id' => $warehouseId,
-                    'product_id' => $productId,
-                    'qty' => -$qtyToDeduct,
-                    'reserved_qty' => 0
-                ]);
-            }
+            StockGuardService::validateAndDeduct(
+                productId: (int) $productId,
+                branchId: $whBranchId,
+                warehouseId: (int) $warehouseId,
+                qtyPieces: (float) $qtyToDeduct
+            );
 
             /**
              * Create Stock Movement Record

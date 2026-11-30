@@ -1779,6 +1779,9 @@
                             }
                         }
 
+                        if ($row.find('.stock').length) {
+                            highlightRowStockState($row);
+                        }
                         if (typeof onComplete === 'function') {
                             onComplete(res);
                         }
@@ -2159,9 +2162,144 @@
                 $('#totalBalance').val(totalPayable.toFixed(2));
             }
 
+            // Build original edit-mode piece credits so reducing/re-saving existing sales is never blocked
+            window.ORIGINAL_EDIT_CREDITS = {};
+            if (window.IS_EDIT_MODE && Array.isArray(window.EDIT_SALE_ITEMS)) {
+                const editBranchId = (window.EDIT_SALE && window.EDIT_SALE.branch_id) ? window.EDIT_SALE.branch_id : ($('#branch_id').val() || window.USER_BRANCH_ID || 1);
+                window.EDIT_SALE_ITEMS.forEach(function(it) {
+                    if (!it || !it.product_id) return;
+                    const pId = parseInt(it.product_id);
+                    const vId = it.variant_id ? parseInt(it.variant_id) : 0;
+                    const whId = it.warehouse_id ? parseInt(it.warehouse_id) : 0;
+                    const locKey = whId > 0 ? ('warehouse_' + whId) : ('branch_' + (it.branch_id || editBranchId));
+                    const k = pId + ':' + vId + ':' + locKey;
+                    const ppp = parseFloat(it.piece_per_pack || 1) || 1;
+                    const pieces = parseCartonQtyToPiecesJs(it.sales_qty || 0, ppp, it.sale_unit || 'ctn');
+                    window.ORIGINAL_EDIT_CREDITS[k] = (window.ORIGINAL_EDIT_CREDITS[k] || 0) + pieces;
+                });
+            }
+
+            function resolveRowLocationKey($row) {
+                let loc = '';
+                if (window.saleSettings && window.saleSettings.warehouse_mode === 'product_wise') {
+                    loc = $row.find('.warehouse-select').val() || $row.find('.warehouse').val() || '';
+                } else {
+                    loc = $('#globalWarehouseSelect').val() || $row.find('.warehouse').val() || '';
+                }
+                const branchId = $('#branch_id').val() || window.USER_BRANCH_ID || 1;
+                if (!loc || loc === 'branch' || loc === 'shop') {
+                    return 'branch_' + branchId;
+                }
+                if (/^\d+$/.test(String(loc))) {
+                    return 'warehouse_' + loc;
+                }
+                return String(loc);
+            }
+
+            function getRowAvailablePieces($row, locKey) {
+                const rawPId = $row.find('.product-select').val();
+                if (!rawPId) return 0;
+                let pIdStr = String(rawPId);
+                let vIdStr = $row.find('.variant-id-hidden').val() ? String($row.find('.variant-id-hidden').val()) : '';
+                if (!vIdStr && pIdStr.includes('_var_')) {
+                    const parts = pIdStr.split('_var_');
+                    pIdStr = parts[0];
+                    vIdStr = parts[1] || '';
+                }
+                const cacheKey = vIdStr ? (pIdStr + '_' + vIdStr) : pIdStr;
+                let avail = null;
+                if (window.PRODUCT_LOCATION_STOCKS[cacheKey] && window.PRODUCT_LOCATION_STOCKS[cacheKey][locKey] !== undefined) {
+                    avail = parseFloat(window.PRODUCT_LOCATION_STOCKS[cacheKey][locKey]);
+                } else {
+                    const rowStockVal = toNum($row.find('.stock').val());
+                    const cachedWsVal = getProductLocationStock(rawPId, locKey, vIdStr || null);
+                    avail = (cachedWsVal !== null && cachedWsVal !== undefined) ? cachedWsVal : rowStockVal;
+                    if (avail === 0 && rowStockVal > 0) {
+                        avail = rowStockVal;
+                    }
+                }
+                const editCreditKey = parseInt(pIdStr) + ':' + (vIdStr ? parseInt(vIdStr) : 0) + ':' + locKey;
+                return (parseFloat(avail) || 0) + (window.ORIGINAL_EDIT_CREDITS[editCreditKey] || 0);
+            }
+
+            function getRowDemandedPieces($row) {
+                const hiddenPieces = toNum($row.find('.sales-qty-hidden').val());
+                if (hiddenPieces > 0) return hiddenPieces;
+                const ppp = parseFloat($row.data('piece-per-pack')) || 1;
+                const unit = $row.find('.sale-unit-input').val() || 'ctn';
+                return parseCartonQtyToPiecesJs($row.find('.sales-qty').val(), ppp, unit);
+            }
+
+            function highlightRowStockState($row) {
+                const pId = $row.find('.product-select').val();
+                const $qtyInput = $row.find('.sales-qty');
+                if (!pId) {
+                    $qtyInput.removeClass('is-invalid border-danger');
+                    return;
+                }
+                const locKey = resolveRowLocationKey($row);
+                const avail = getRowAvailablePieces($row, locKey);
+                const demanded = getRowDemandedPieces($row);
+                if (demanded > 0 && (avail <= 0 || demanded > avail + 0.0001)) {
+                    $qtyInput.addClass('is-invalid border-danger').attr('title', 'Insufficient stock (Available: ' + avail + ')');
+                } else {
+                    $qtyInput.removeClass('is-invalid border-danger').removeAttr('title');
+                }
+            }
+
+            function validateSaleStockClient() {
+                const buckets = {};
+                $('#salesTableBody tr').each(function() {
+                    const $r = $(this);
+                    const rawPId = $r.find('.product-select').val();
+                    const demanded = getRowDemandedPieces($r);
+                    if (!rawPId || demanded <= 0) return;
+
+                    let pIdStr = String(rawPId);
+                    let vIdStr = $r.find('.variant-id-hidden').val() ? String($r.find('.variant-id-hidden').val()) : '';
+                    if (!vIdStr && pIdStr.includes('_var_')) {
+                        const parts = pIdStr.split('_var_');
+                        pIdStr = parts[0];
+                        vIdStr = parts[1] || '';
+                    }
+                    const locKey = resolveRowLocationKey($r);
+                    const bKey = pIdStr + ':' + (vIdStr || '0') + ':' + locKey;
+                    const pName = ($r.find('.product-select option:selected').text() || ('Product #' + pIdStr)).replace(/\s*\[Stock:.*$/i, '').trim();
+                    const avail = getRowAvailablePieces($r, locKey);
+
+                    if (!buckets[bKey]) {
+                        buckets[bKey] = { name: pName, avail: avail, demanded: 0 };
+                    }
+                    buckets[bKey].demanded += demanded;
+                });
+
+                const shortages = [];
+                Object.values(buckets).forEach(function(b) {
+                    if (b.avail <= 0 || b.demanded > b.avail + 0.0001) {
+                        shortages.push(b);
+                    }
+                });
+
+                if (shortages.length > 0) {
+                    const listHtml = shortages.map(s =>
+                        `<li><strong>${s.name}</strong>: Available <strong>${s.avail}</strong> Pcs, Requested <strong>${s.demanded}</strong> Pcs</li>`
+                    ).join('');
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Insufficient Stock!',
+                        html: `<p>Sale cannot proceed because stock is not available:</p><ul style="text-align:left">${listHtml}</ul><p class="text-danger mb-0 small">Negative stock sale is strictly not allowed.</p>`,
+                        confirmButtonText: 'OK'
+                    });
+                    return false;
+                }
+                return true;
+            }
+
             // Events on grid inputs
             $(document).on('input', '.sales-qty, .carton-qty, .retail-price, .discount-value, .item-watt', function() {
-                computeRow($(this).closest('tr'));
+                const $r = $(this).closest('tr');
+                computeRow($r);
+                highlightRowStockState($r);
                 updateGrandTotals();
             });
 
@@ -2621,6 +2759,11 @@
                 });
                 if (!hasProducts) {
                     showAlert('error', 'Please add at least one product with quantity > 0.');
+                    return;
+                }
+
+                // Strict non-negative stock validation
+                if (!validateSaleStockClient()) {
                     return;
                 }
 
@@ -3144,13 +3287,29 @@
                     dispatch_qty: {}
                 };
 
+                let partialShortages = [];
                 $('.dispatch-qty-input').each(function() {
-                    let pId = $(this).closest('tr').data('product-id');
+                    let $tr = $(this).closest('tr');
+                    let pId = $tr.data('product-id');
                     let qty = toNum($(this).val());
                     if (pId) {
                         dispatchData.dispatch_qty[pId] = qty;
+                        if (qty > 0) {
+                            const branchId = $('#branch_id').val() || window.USER_BRANCH_ID || 1;
+                            const normalizedLoc = (/^\d+$/.test(String(locationVal))) ? ('warehouse_' + locationVal) : ((locationVal === 'branch' || locationVal === 'shop') ? ('branch_' + branchId) : String(locationVal));
+                            const avail = getProductLocationStock(pId, normalizedLoc, null);
+                            if (avail !== null && avail !== undefined && (avail <= 0 || qty > avail + 0.0001)) {
+                                const pName = $tr.find('td:eq(0)').text().trim() || ('Product #' + pId);
+                                partialShortages.push(`${pName} (Available: ${avail}, Dispatch: ${qty})`);
+                            }
+                        }
                     }
                 });
+
+                if (partialShortages.length > 0) {
+                    showAlert('error', 'Insufficient stock at selected location for: ' + partialShortages.join('; '));
+                    return;
+                }
 
                 let btn = $(this);
                 btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i> Issuing DC…');

@@ -49,30 +49,43 @@ class CleanDuplicateAccountLedgerEntries extends Command
             $accId = $account->id;
             $this->line("\nChecking Account #{$accId}: {$account->title} ({$account->account_code})");
 
-            // 1. Identify orphan receipts (voucher_id is set but does not exist in receipts_vouchers)
+            // 1. Identify orphan receipts (voucher_id is set on RVID/rvid entries but does not exist in receipts_vouchers)
             $orphanReceiptIds = AccountLedgerEntry::where('account_id', $accId)
                 ->where('voucher_type', 'receipt')
                 ->whereNotNull('voucher_id')
+                ->where(function ($q) {
+                    $q->where('voucher_no', 'like', 'RVID-%')
+                      ->orWhere('voucher_no', 'like', 'rvid%')
+                      ->orWhereNull('voucher_no');
+                })
                 ->whereNotIn('voucher_id', function ($query) {
                     $query->select('id')->from('receipts_vouchers');
                 })
                 ->pluck('id')
                 ->toArray();
 
-            // 2. Identify orphan payments
+            // 2. Identify orphan payments (ONLY PVID-* payment vouchers — exclude RET-/DSR- sale returns & IBP- inter-branch)
             $orphanPaymentIds = AccountLedgerEntry::where('account_id', $accId)
                 ->where('voucher_type', 'payment')
                 ->whereNotNull('voucher_id')
+                ->where(function ($q) {
+                    $q->where('voucher_no', 'like', 'PVID-%')
+                      ->orWhereNull('voucher_no');
+                })
                 ->whereNotIn('voucher_id', function ($query) {
                     $query->select('id')->from('payment_vouchers');
                 })
                 ->pluck('id')
                 ->toArray();
 
-            // 3. Identify orphan expenses
+            // 3. Identify orphan expenses (ONLY EVID-* expense vouchers — exclude GP-* inward gatepass freight expenses)
             $orphanExpenseIds = AccountLedgerEntry::where('account_id', $accId)
                 ->where('voucher_type', 'expense')
                 ->whereNotNull('voucher_id')
+                ->where(function ($q) {
+                    $q->where('voucher_no', 'like', 'EVID-%')
+                      ->orWhereNull('voucher_no');
+                })
                 ->whereNotIn('voucher_id', function ($query) {
                     $query->select('id')->from('expense_vouchers');
                 })
@@ -89,11 +102,22 @@ class CleanDuplicateAccountLedgerEntries extends Command
                 }
             }
 
-            // 4. Identify exact duplicates by (voucher_type, voucher_id) where voucher_id is not null
+            // 4. Identify TRUE duplicates only: identical (voucher_type, voucher_no, voucher_id, debit, credit, description)
+            // Never collapse legitimate multi-row splits with different amounts/descriptions!
             $duplicateVoucherGroups = AccountLedgerEntry::where('account_id', $accId)
                 ->whereNotNull('voucher_id')
-                ->select('voucher_type', 'voucher_id', DB::raw('count(*) as count'), DB::raw('MIN(id) as keep_id'))
-                ->groupBy('voucher_type', 'voucher_id')
+                ->whereNotIn('id', $allOrphanIds)
+                ->select(
+                    'voucher_type',
+                    'voucher_no',
+                    'voucher_id',
+                    'debit',
+                    'credit',
+                    'description',
+                    DB::raw('count(*) as count'),
+                    DB::raw('MIN(id) as keep_id')
+                )
+                ->groupBy('voucher_type', 'voucher_no', 'voucher_id', 'debit', 'credit', 'description')
                 ->having('count', '>', 1)
                 ->get();
 
@@ -101,7 +125,11 @@ class CleanDuplicateAccountLedgerEntries extends Command
             foreach ($duplicateVoucherGroups as $group) {
                 $extraIds = AccountLedgerEntry::where('account_id', $accId)
                     ->where('voucher_type', $group->voucher_type)
+                    ->where('voucher_no', $group->voucher_no)
                     ->where('voucher_id', $group->voucher_id)
+                    ->where('debit', $group->debit)
+                    ->where('credit', $group->credit)
+                    ->where('description', $group->description)
                     ->where('id', '!=', $group->keep_id)
                     ->pluck('id')
                     ->toArray();

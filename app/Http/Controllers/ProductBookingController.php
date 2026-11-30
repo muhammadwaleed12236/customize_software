@@ -319,203 +319,206 @@ class ProductBookingController extends Controller
 
     public function deliverStore(Request $request, $id)
     {
-        return DB::transaction(function () use ($request, $id) {
-            $booking = ProductBooking::with(['items.product', 'customer'])->lockForUpdate()->findOrFail($id);
+        try {
+            return DB::transaction(function () use ($request, $id) {
+                $booking = ProductBooking::with(['items.product', 'customer'])->lockForUpdate()->findOrFail($id);
 
-            if ($booking->delivery_status === 'delivered') {
-                return back()->with('error', 'This booking has already been fully delivered.');
-            }
-
-            $deliverNow   = $request->input('deliver_qty', []);
-            $warehouseIds = $request->input('warehouse_id', []);
-
-            // Validate quantities
-            foreach ($deliverNow as $itemId => $qty) {
-                $qty = floatval($qty);
-                if ($qty <= 0) continue;
-
-                $item = $booking->items->firstWhere('id', $itemId);
-                if (!$item) continue;
-
-                $remaining = floatval($item->sales_qty) - floatval($item->delivered_qty);
-                if ($qty > $remaining) {
-                    return back()->with('error', "Qty {$qty} for product {$item->product->item_name} exceeds remaining {$remaining}.");
+                if ($booking->delivery_status === 'delivered') {
+                    return back()->with('error', 'This booking has already been fully delivered.');
                 }
-            }
 
-            // Generate sale invoice number
-            $branch = \App\Models\Branch::lockForUpdate()->find($booking->branch_id);
-            if ($branch) {
-                $branch->invoice_counter = ((int)($branch->invoice_counter ?? 0)) + 1;
-                $branch->save();
-                $invoiceNo = 'INV-' . str_pad($branch->invoice_counter, 4, '0', STR_PAD_LEFT);
-            } else {
-                $invoiceNo = \App\Models\Sale::generateInvoiceNo();
-            }
+                $deliverNow   = $request->input('deliver_qty', []);
+                $warehouseIds = $request->input('warehouse_id', []);
 
-            // Calculate partial totals
-            $partialSubTotal = 0;
-            $deliveryItems   = [];
+                // Validate quantities & physical stock before creating invoice or incrementing counters
+                $stockCheckLines = [];
+                foreach ($deliverNow as $itemId => $qty) {
+                    $qty = floatval($qty);
+                    if ($qty <= 0) continue;
 
-            foreach ($deliverNow as $itemId => $qty) {
-                $qty = floatval($qty);
-                if ($qty <= 0) continue;
+                    $item = $booking->items->firstWhere('id', $itemId);
+                    if (!$item) continue;
 
-                $item = $booking->items->firstWhere('id', $itemId);
-                if (!$item) continue;
+                    $remaining = floatval($item->sales_qty) - floatval($item->delivered_qty);
+                    if ($qty > $remaining) {
+                        return back()->with('error', "Qty {$qty} for product {$item->product->item_name} exceeds remaining {$remaining}.");
+                    }
 
-                $remaining = floatval($item->sales_qty) - floatval($item->delivered_qty);
-                if ($qty > $remaining) continue;
+                    $wid = \App\Services\StockGuardService::normalizeWarehouseId($warehouseIds[$itemId] ?? $item->warehouse_id ?? null);
+                    $stockCheckLines[] = [
+                        'product_id'   => $item->product_id,
+                        'variant_id'   => $item->variant_id ?? null,
+                        'branch_id'    => (int) ($booking->branch_id ?? 1),
+                        'warehouse_id' => $wid,
+                        'qty_pieces'   => $qty,
+                        'product_name' => $item->product->item_name ?? null,
+                    ];
+                }
 
-                $unitPrice    = floatval($item->retail_price);
-                $unitDiscount = floatval($item->sales_qty) > 0 ? (floatval($item->discount_amount) / floatval($item->sales_qty)) : 0;
-                $lineAmount   = ($unitPrice - $unitDiscount) * $qty;
-                $partialSubTotal += $lineAmount;
+                \App\Services\StockGuardService::validateAvailabilityBatch($stockCheckLines);
 
-                $deliveryItems[] = [
-                    'item'          => $item,
-                    'qty'           => $qty,
-                    'warehouse_id'  => $warehouseIds[$itemId] ?? $item->warehouse_id ?? null,
-                    'unit_price'    => $unitPrice,
-                    'unit_discount' => $unitDiscount,
-                    'line_amount'   => $lineAmount,
+                // Generate sale invoice number
+                $branch = \App\Models\Branch::lockForUpdate()->find($booking->branch_id);
+                if ($branch) {
+                    $branch->invoice_counter = ((int)($branch->invoice_counter ?? 0)) + 1;
+                    $branch->save();
+                    $invoiceNo = 'INV-' . str_pad($branch->invoice_counter, 4, '0', STR_PAD_LEFT);
+                } else {
+                    $invoiceNo = \App\Models\Sale::generateInvoiceNo();
+                }
+
+                // Calculate partial totals
+                $partialSubTotal = 0;
+                $deliveryItems   = [];
+
+                foreach ($deliverNow as $itemId => $qty) {
+                    $qty = floatval($qty);
+                    if ($qty <= 0) continue;
+
+                    $item = $booking->items->firstWhere('id', $itemId);
+                    if (!$item) continue;
+
+                    $remaining = floatval($item->sales_qty) - floatval($item->delivered_qty);
+                    if ($qty > $remaining) continue;
+
+                    $unitPrice    = floatval($item->retail_price);
+                    $unitDiscount = floatval($item->sales_qty) > 0 ? (floatval($item->discount_amount) / floatval($item->sales_qty)) : 0;
+                    $lineAmount   = ($unitPrice - $unitDiscount) * $qty;
+                    $partialSubTotal += $lineAmount;
+
+                    $deliveryItems[] = [
+                        'item'          => $item,
+                        'qty'           => $qty,
+                        'warehouse_id'  => $warehouseIds[$itemId] ?? $item->warehouse_id ?? null,
+                        'unit_price'    => $unitPrice,
+                        'unit_discount' => $unitDiscount,
+                        'line_amount'   => $lineAmount,
+                    ];
+                }
+
+                if (empty($deliveryItems)) {
+                    return back()->with('error', 'No valid quantities entered for delivery.');
+                }
+
+                // Proportional discount and charges
+                $bookingTotal              = floatval($booking->sub_total1 ?: ($booking->sub_total2 ?: 1));
+                $ratio                     = $bookingTotal > 0 ? ($partialSubTotal / $bookingTotal) : 1;
+                $partialAdditionalDiscount = floatval($booking->additional_discount) * $ratio;
+                $partialExtraCharges       = floatval($booking->extra_charges) * $ratio;
+                $partialNet                = $partialSubTotal - $partialAdditionalDiscount + $partialExtraCharges;
+
+                // Create Sale record
+                $saleData = [
+                    'invoice_no'          => $invoiceNo,
+                    'manual_invoice'      => $booking->manual_invoice,
+                    'customer_id'         => $booking->customer_id,
+                    'salesman_id'         => $booking->salesman_id,
+                    'sub_customer'        => ($booking->party_type === 'walking') ? ($booking->customer_name ?? null) : null,
+                    'party_type'          => $booking->party_type,
+                    'address'             => $booking->address,
+                    'tel'                 => $booking->tel,
+                    'remarks'             => ($booking->remarks ?? '') . ' [Partial Delivery from ' . $booking->invoice_no . ']',
+                    'sub_total1'          => $partialSubTotal,
+                    'sub_total2'          => $partialNet,
+                    'discount_percent'    => 0,
+                    'discount_amount'     => 0,
+                    'additional_discount' => $partialAdditionalDiscount,
+                    'extra_charges'       => $partialExtraCharges,
+                    'previous_balance'    => 0,
+                    'total_balance'       => $partialNet,
+                    'total_net'           => $partialNet,
+                    'branch_id'           => $booking->branch_id,
+                    'booking_id'          => $booking->id,
                 ];
-            }
 
-            if (empty($deliveryItems)) {
-                return back()->with('error', 'No valid quantities entered for delivery.');
-            }
+                $sale = \App\Models\Sale::create($saleData);
 
-            // Proportional discount and charges
-            $bookingTotal             = floatval($booking->sub_total1 ?: ($booking->sub_total2 ?: 1));
-            $ratio                    = $bookingTotal > 0 ? ($partialSubTotal / $bookingTotal) : 1;
-            $partialAdditionalDiscount = floatval($booking->additional_discount) * $ratio;
-            $partialExtraCharges      = floatval($booking->extra_charges) * $ratio;
-            $partialNet               = $partialSubTotal - $partialAdditionalDiscount + $partialExtraCharges;
+                // Create sale items, deduct stock atomically with non-negative guard
+                foreach ($deliveryItems as $di) {
+                    $item     = $di['item'];
+                    $qty      = $di['qty'];
+                    $wid      = \App\Services\StockGuardService::normalizeWarehouseId($di['warehouse_id']);
+                    $branchId = (int) ($booking->branch_id ?? 1);
 
-            // Create Sale record
-            $saleData = [
-                'invoice_no'          => $invoiceNo,
-                'manual_invoice'      => $booking->manual_invoice,
-                'customer_id'         => $booking->customer_id,
-                'salesman_id'         => $booking->salesman_id,
-                'sub_customer'        => ($booking->party_type === 'walking') ? ($booking->customer_name ?? null) : null,
-                'party_type'          => $booking->party_type,
-                'address'             => $booking->address,
-                'tel'                 => $booking->tel,
-                'remarks'             => ($booking->remarks ?? '') . ' [Partial Delivery from ' . $booking->invoice_no . ']',
-                'sub_total1'          => $partialSubTotal,
-                'sub_total2'          => $partialNet,
-                'discount_percent'    => 0,
-                'discount_amount'     => 0,
-                'additional_discount' => $partialAdditionalDiscount,
-                'extra_charges'       => $partialExtraCharges,
-                'previous_balance'    => 0,
-                'total_balance'       => $partialNet,
-                'total_net'           => $partialNet,
-                'branch_id'           => $booking->branch_id,
-                'booking_id'          => $booking->id,
-            ];
+                    \App\Services\StockGuardService::validateAndDeduct(
+                        productId: (int) $item->product_id,
+                        branchId: $branchId,
+                        warehouseId: $wid,
+                        qtyPieces: (float) $qty,
+                        variantId: $item->variant_id ?? null,
+                        productName: $item->product->item_name ?? null
+                    );
 
-            $sale = \App\Models\Sale::create($saleData);
+                    // Sale Item
+                    \App\Models\SaleItem::create([
+                        'invoice_no'       => $sale->invoice_no,
+                        'branch_id'        => $sale->branch_id,
+                        'sale_id'          => $sale->id,
+                        'warehouse_id'     => $wid,
+                        'product_id'       => $item->product_id,
+                        'sales_qty'        => $qty,
+                        'retail_price'     => $di['unit_price'],
+                        'discount_percent' => 0,
+                        'discount_amount'  => $di['unit_discount'] * $qty,
+                        'amount'           => $di['line_amount'],
+                    ]);
 
-            // Create sale items, deduct stock
-            foreach ($deliveryItems as $di) {
-                $item     = $di['item'];
-                $qty      = $di['qty'];
-                $wid      = $di['warehouse_id'];
-                $branchId = $booking->branch_id;
+                    // Stock Movement
+                    \App\Models\StockMovement::create([
+                        'product_id'    => $item->product_id,
+                        'type'          => 'out',
+                        'qty'           => $qty,
+                        'ref_type'      => 'PARTIAL_DELIVERY',
+                        'ref_id'        => $sale->id,
+                        'ref_uuid'      => $booking->invoice_no,
+                        'is_auto_pluck' => 1,
+                        'note'          => 'Partial Delivery ' . $invoiceNo . ' from Booking ' . $booking->invoice_no,
+                    ]);
 
-                // Deduct WarehouseStock
-                $warehousestock = \App\Models\WarehouseStock::lockForUpdate()
-                    ->where('product_id', $item->product_id)
-                    ->where('branch_id', $branchId)
-                    ->where('warehouse_id', $wid)
-                    ->first();
-
-                if ($warehousestock) {
-                    $warehousestock->quantity -= $qty;
-                    $warehousestock->save();
+                    // Update booking item's delivered_qty
+                    $item->delivered_qty = floatval($item->delivered_qty) + $qty;
+                    $item->save();
                 }
 
-                // Deduct Stock (branch-level)
-                $stock = \App\Models\Stock::lockForUpdate()
-                    ->where('product_id', $item->product_id)
-                    ->where('branch_id', $branchId)
-                    ->first();
+                // Customer Ledger for credit customers
+                if ($booking->party_type === 'credit' && $booking->customer_id) {
+                    $lastLedger = \App\Models\CustomerLedger::where('customer_id', $booking->customer_id)
+                        ->latest('id')->lockForUpdate()->first();
+                    $customer    = \App\Models\Customer::find($booking->customer_id);
+                    $prevBalance = $lastLedger ? floatval($lastLedger->closing_balance) : floatval($customer->opening_balance ?? 0);
+                    $closing     = $prevBalance + $partialNet;
 
-                if ($stock) {
-                    $stock->qty -= $qty;
-                    $stock->save();
+                    \App\Models\CustomerLedger::create([
+                        'customer_id'      => $booking->customer_id,
+                        'admin_or_user_id' => auth()->id(),
+                        'transaction_type' => 'Partial Delivery',
+                        'reference_id'     => (string) $sale->id,
+                        'description'      => 'Partial Delivery - Invoice ' . $invoiceNo . ' (Booking: ' . $booking->invoice_no . ')',
+                        'opening_balance'  => floatval($customer->opening_balance ?? 0),
+                        'previous_balance' => $prevBalance,
+                        'total_debit'      => $partialNet,
+                        'total_credit'     => 0,
+                        'closing_balance'  => $closing,
+                    ]);
                 }
 
-                // Sale Item
-                \App\Models\SaleItem::create([
-                    'invoice_no'       => $sale->invoice_no,
-                    'branch_id'        => $sale->branch_id,
-                    'sale_id'          => $sale->id,
-                    'warehouse_id'     => $wid,
-                    'product_id'       => $item->product_id,
-                    'sales_qty'        => $qty,
-                    'retail_price'     => $di['unit_price'],
-                    'discount_percent' => 0,
-                    'discount_amount'  => $di['unit_discount'] * $qty,
-                    'amount'           => $di['line_amount'],
-                ]);
+                // Update booking delivery_status
+                $booking->refresh();
+                $allDelivered = $booking->items->every(fn($i) => floatval($i->delivered_qty) >= floatval($i->sales_qty));
+                $anyDelivered = $booking->items->contains(fn($i) => floatval($i->delivered_qty) > 0);
 
-                // Stock Movement
-                \App\Models\StockMovement::create([
-                    'product_id'    => $item->product_id,
-                    'type'          => 'out',
-                    'qty'           => $qty,
-                    'ref_type'      => 'PARTIAL_DELIVERY',
-                    'ref_id'        => $sale->id,
-                    'ref_uuid'      => $booking->invoice_no,
-                    'is_auto_pluck' => 1,
-                    'note'          => 'Partial Delivery ' . $invoiceNo . ' from Booking ' . $booking->invoice_no,
-                ]);
+                $booking->delivery_status = $allDelivered ? 'delivered' : ($anyDelivered ? 'partial' : 'pending');
+                if ($allDelivered) {
+                    $booking->status = 'approved';
+                }
+                $booking->save();
 
-                // Update booking item's delivered_qty
-                $item->delivered_qty = floatval($item->delivered_qty) + $qty;
-                $item->save();
-            }
-
-            // Customer Ledger for credit customers
-            if ($booking->party_type === 'credit' && $booking->customer_id) {
-                $lastLedger = \App\Models\CustomerLedger::where('customer_id', $booking->customer_id)
-                    ->latest('id')->lockForUpdate()->first();
-                $customer    = \App\Models\Customer::find($booking->customer_id);
-                $prevBalance = $lastLedger ? floatval($lastLedger->closing_balance) : floatval($customer->opening_balance ?? 0);
-                $closing     = $prevBalance + $partialNet;
-
-                \App\Models\CustomerLedger::create([
-                    'customer_id'      => $booking->customer_id,
-                    'admin_or_user_id' => auth()->id(),
-                    'transaction_type' => 'Partial Delivery',
-                    'reference_id'     => (string) $sale->id,
-                    'description'      => 'Partial Delivery - Invoice ' . $invoiceNo . ' (Booking: ' . $booking->invoice_no . ')',
-                    'opening_balance'  => floatval($customer->opening_balance ?? 0),
-                    'previous_balance' => $prevBalance,
-                    'total_debit'      => $partialNet,
-                    'total_credit'     => 0,
-                    'closing_balance'  => $closing,
-                ]);
-            }
-
-            // Update booking delivery_status
-            $booking->refresh();
-            $allDelivered = $booking->items->every(fn($i) => floatval($i->delivered_qty) >= floatval($i->sales_qty));
-            $anyDelivered = $booking->items->contains(fn($i) => floatval($i->delivered_qty) > 0);
-
-            $booking->delivery_status = $allDelivered ? 'delivered' : ($anyDelivered ? 'partial' : 'pending');
-            if ($allDelivered) {
-                $booking->status = 'approved';
-            }
-            $booking->save();
-
-            return redirect()->route('bookings.index')
-                ->with('success', "Partial delivery done! Invoice {$invoiceNo} created. Delivered " . count($deliveryItems) . " item(s).");
-        });
+                return redirect()->route('bookings.index')
+                    ->with('success', "Partial delivery done! Invoice {$invoiceNo} created. Delivered " . count($deliveryItems) . " item(s).");
+            });
+        } catch (\App\Exceptions\InsufficientStockException $e) {
+            return back()->with('error', $e->getMessage())->withErrors(['stock' => $e->getMessage()])->withInput();
+        }
     }
 
     public function destroy($id)

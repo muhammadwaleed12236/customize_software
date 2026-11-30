@@ -641,6 +641,12 @@ class VoucherController extends Controller
 
     public function store_rec_vochers(Request $request)
     {
+        $request->validate([
+            'receipt_date' => 'required|date',
+            'amount'       => 'required|array',
+            'total_amount' => 'required|numeric|min:0.01',
+        ]);
+
         DB::beginTransaction();
         try {
             // 1. Generate RVID
@@ -648,7 +654,7 @@ class VoucherController extends Controller
             
             // 2. Process Narrations (Handle 'Add New' case)
             $narrationIds = [];
-            if ($request->narration_id) {
+            if ($request->narration_id && is_array($request->narration_id)) {
                 foreach ($request->narration_id as $index => $narrId) {
                     $manualText = $request->narration_text[$index] ?? null;
                     if (empty($narrId) && !empty($manualText)) {
@@ -663,11 +669,20 @@ class VoucherController extends Controller
                 }
             }
 
-            // Get proper branch_id from request or auth
+            // Get proper branch_id from request or auth (or auto-detect from receiving account if present)
             if (Auth::user()->hasRole('super admin') && $request->has('branch_id') && $request->branch_id != '') {
                 $branchId = (int) $request->branch_id;
             } else {
                 $branchId = (int) (auth()->user()->branch_id ?? 1);
+            }
+            if (!empty($request->row_account_id)) {
+                $firstAccId = is_array($request->row_account_id) ? ($request->row_account_id[0] ?? null) : $request->row_account_id;
+                if ($firstAccId) {
+                    $accObj = Account::find($firstAccId);
+                    if ($accObj && $accObj->branch_id) {
+                        $branchId = (int) $accObj->branch_id;
+                    }
+                }
             }
 
             // Extract party rows (supports array & legacy scalar)
@@ -696,12 +711,12 @@ class VoucherController extends Controller
                 'tel'              => json_encode($partyTels),
                 'remarks'          => $request->remarks,
                 'narration_id'     => json_encode($narrationIds),
-                'reference_no'     => json_encode($referenceNo),
-                'row_account_head' => json_encode($request->row_account_head),
-                'row_account_id'   => json_encode($request->row_account_id),
-                'discount_value'   => json_encode($request->discount_value),
-                'rate'             => json_encode($request->rate),
-                'amount'           => json_encode($request->amount),
+                'reference_no'     => json_encode($referenceNo ?? []),
+                'row_account_head' => json_encode($request->row_account_head ?? []),
+                'row_account_id'   => json_encode($request->row_account_id ?? []),
+                'discount_value'   => json_encode($request->discount_value ?? []),
+                'rate'             => json_encode($request->rate ?? []),
+                'amount'           => json_encode($request->amount ?? []),
                 'total_amount'     => (float)$request->total_amount,
                 'processed'        => true,
                 'status'           => 'active',
@@ -710,13 +725,17 @@ class VoucherController extends Controller
             $savedVoucher = ReceiptsVoucher::create($voucherData);
 
             // Apply ledger effects via VoucherService
-            \App\Services\VoucherService::applyReceiptVoucher($savedVoucher, array_merge($request->all(), [
+            $applied = \App\Services\VoucherService::applyReceiptVoucher($savedVoucher, array_merge($request->all(), [
                 'party_type'   => $partyTypes,
                 'party_id'     => $partyIds,
                 'party_amount' => $partyAmounts,
                 'party_tel'    => $partyTels,
                 'branch_id'    => $branchId,
             ]), auth()->id());
+
+            if (!$applied) {
+                throw new \RuntimeException(\App\Services\VoucherService::$lastError ?: 'Failed to apply Receipt Voucher ledger entries.');
+            }
 
             DB::commit();
             return redirect()->route('recepit-vochers')->with('success', "Receipt Voucher #$rvid saved successfully!");
@@ -959,7 +978,7 @@ class VoucherController extends Controller
         try {
             // Process Narrations
             $narrationIds = [];
-            if ($request->narration_id) {
+            if ($request->narration_id && is_array($request->narration_id)) {
                 foreach ($request->narration_id as $index => $narrId) {
                     $manualText = $request->narration_text[$index] ?? null;
                     if (empty($narrId) && !empty($manualText)) {
@@ -974,7 +993,16 @@ class VoucherController extends Controller
                 }
             }
 
-            // Branch handling: auto-detect from paying account so voucher branch always matches paying cashbook
+            $partyTypes   = $request->party_type ?? ($request->vendor_type ? (is_array($request->vendor_type) ? $request->vendor_type : [$request->vendor_type]) : []);
+            $partyIds     = $request->party_id ?? ($request->vendor_id ? (is_array($request->vendor_id) ? $request->vendor_id : [$request->vendor_id]) : []);
+            $partyAmounts = $request->party_amount ?? [];
+            $partyTels    = $request->party_tel ?? ($request->tel ? (is_array($request->tel) ? $request->tel : [$request->tel]) : []);
+
+            if (empty($partyAmounts) && count($partyIds) === 1) {
+                $partyAmounts = [(float)$request->total_amount];
+            }
+
+            // Branch handling: auto-detect from receiving account so voucher branch always matches receiving cashbook
             $detectedBranch = null;
             if (!empty($request->row_account_id)) {
                 $firstAccId = is_array($request->row_account_id) ? ($request->row_account_id[0] ?? null) : $request->row_account_id;
@@ -987,7 +1015,8 @@ class VoucherController extends Controller
             }
             if (!$detectedBranch && !empty($partyIds)) {
                 $firstPartyId = is_array($partyIds) ? ($partyIds[0] ?? null) : $partyIds;
-                if ($firstPartyId) {
+                $firstPartyType = is_array($partyTypes) ? ($partyTypes[0] ?? '') : $partyTypes;
+                if ($firstPartyId && $firstPartyType === 'vendor') {
                     $vendObj = Vendor::find($firstPartyId);
                     if ($vendObj && $vendObj->branch_id) {
                         $detectedBranch = (int) $vendObj->branch_id;
@@ -996,15 +1025,6 @@ class VoucherController extends Controller
             }
             $branchId = $detectedBranch 
                 ?? ($request->filled('branch_id') && is_numeric($request->branch_id) && (int)$request->branch_id > 0 ? (int)$request->branch_id : (int)($voucher->branch_id ?? auth()->user()->branch_id ?? 1));
-
-            $partyTypes   = $request->party_type ?? ($request->vendor_type ? (is_array($request->vendor_type) ? $request->vendor_type : [$request->vendor_type]) : []);
-            $partyIds     = $request->party_id ?? ($request->vendor_id ? (is_array($request->vendor_id) ? $request->vendor_id : [$request->vendor_id]) : []);
-            $partyAmounts = $request->party_amount ?? [];
-            $partyTels    = $request->party_tel ?? ($request->tel ? (is_array($request->tel) ? $request->tel : [$request->tel]) : []);
-
-            if (empty($partyAmounts) && count($partyIds) === 1) {
-                $partyAmounts = [(float)$request->total_amount];
-            }
 
             $referenceNo = $request->reference_no;
             if ((empty($referenceNo) || (is_array($referenceNo) && empty(array_filter($referenceNo)))) && $request->filled('voucher_ref')) {
@@ -1021,7 +1041,10 @@ class VoucherController extends Controller
                 'branch_id'    => $branchId,
             ]);
 
-            \App\Services\VoucherService::updateReceiptVoucher($voucher, $updateData, auth()->id());
+            $updated = \App\Services\VoucherService::updateReceiptVoucher($voucher, $updateData, auth()->id());
+            if (!$updated) {
+                throw new \RuntimeException(\App\Services\VoucherService::$lastError ?: 'Failed to update Receipt Voucher ledger entries.');
+            }
 
             DB::commit();
             return redirect()->route('all-recepit-vochers')->with('success', "Receipt Voucher #{$voucher->rvid} updated successfully! Ledgers synchronized.");
@@ -1054,35 +1077,47 @@ class VoucherController extends Controller
 
     public function store_Pay_vochers(Request $request)
     {
-            // echo "<pre>";
-            // print_r($request->all());
-            // dd();
+        $request->validate([
+            'receipt_date' => 'required|date',
+            'amount'       => 'required|array',
+            'total_amount' => 'required|numeric|min:0.01',
+        ]);
+
         DB::beginTransaction();
         try {
             $pvid = PaymentVoucher::generateInvoiceNo();
             $narrationIds = [];
 
-            foreach ($request->narration_id as $index => $narrId) {
-                $manualText = $request->narration_text[$index] ?? null;
-                $manualType = $request->narration_type_text[$index] ?? 'Manual';
+            if ($request->narration_id && is_array($request->narration_id)) {
+                foreach ($request->narration_id as $index => $narrId) {
+                    $manualText = $request->narration_text[$index] ?? null;
+                    $manualType = $request->narration_type_text[$index] ?? 'Manual';
 
-                if (empty($narrId) && !empty($manualText)) {
-                    // Auto expense_head set based on voucher type
-                    $expenseHead = 'Payment voucher';
-                    if (stripos($manualType, 'Receipt') !== false || $request->voucher_type == 'receipt') {
+                    if (empty($narrId) && !empty($manualText)) {
                         $expenseHead = 'Payment voucher';
+                        if (stripos($manualType, 'Receipt') !== false || $request->voucher_type == 'receipt') {
+                            $expenseHead = 'Payment voucher';
+                        }
+
+                        $new = \App\Models\Narration::create([
+                            'expense_head' => $expenseHead,
+                            'narration'    => $manualText,
+                        ]);
+
+                        $narrationIds[] = (string)$new->id;
+                    } else {
+                        $narrationIds[] = (string)$narrId;
                     }
-
-                    $new = \App\Models\Narration::create([
-                        'expense_head' => $expenseHead,
-                        'narration'    => $manualText,
-                    ]);
-
-                    $narrationIds[] = (string)$new->id; // store as string → ["7"]
-                } else {
-                    $narrationIds[] = (string)$narrId; // force string format
                 }
             }
+
+            // Party arrays MUST be extracted BEFORE branch auto-detection
+            $partyTypes        = $request->party_type ?? (isset($request->vendor_type) ? (is_array($request->vendor_type) ? $request->vendor_type : [$request->vendor_type]) : ['vendor']);
+            $partyIds          = $request->party_id ?? (isset($request->vendor_id) ? (is_array($request->vendor_id) ? $request->vendor_id : [$request->vendor_id]) : []);
+            $partyAmounts      = $request->party_amount ?? [$request->total_amount];
+            $partyTels         = $request->party_tel ?? (isset($request->tel) ? (is_array($request->tel) ? $request->tel : [$request->tel]) : []);
+            $partyDescriptions = $request->party_description ?? [];
+
             // Branch handling: auto-detect from paying account so voucher branch always matches paying cashbook
             $detectedBranch = null;
             if (!empty($request->row_account_id)) {
@@ -1096,7 +1131,8 @@ class VoucherController extends Controller
             }
             if (!$detectedBranch && !empty($partyIds)) {
                 $firstPartyId = is_array($partyIds) ? ($partyIds[0] ?? null) : $partyIds;
-                if ($firstPartyId) {
+                $firstPartyType = is_array($partyTypes) ? ($partyTypes[0] ?? '') : $partyTypes;
+                if ($firstPartyId && $firstPartyType === 'vendor') {
                     $vendObj = Vendor::find($firstPartyId);
                     if ($vendObj && $vendObj->branch_id) {
                         $detectedBranch = (int) $vendObj->branch_id;
@@ -1106,51 +1142,49 @@ class VoucherController extends Controller
             $branchId = $detectedBranch 
                 ?? ($request->filled('branch_id') && is_numeric($request->branch_id) && (int)$request->branch_id > 0 ? (int)$request->branch_id : (int)(auth()->user()->branch_id ?? 1));
 
-            // Party arrays (support multiple parties)
-            $partyTypes   = $request->party_type ?? (isset($request->vendor_type) ? (is_array($request->vendor_type) ? $request->vendor_type : [$request->vendor_type]) : ['vendor']);
-            $partyIds     = $request->party_id ?? (isset($request->vendor_id) ? (is_array($request->vendor_id) ? $request->vendor_id : [$request->vendor_id]) : []);
-            $partyAmounts = $request->party_amount ?? [$request->total_amount];
-            $partyTels    = $request->party_tel ?? (isset($request->tel) ? (is_array($request->tel) ? $request->tel : [$request->tel]) : []);
-            $partyDescriptions = $request->party_description ?? [];
-
             $voucherData = [
-                'branch_id'        => $branchId,
-                'pvid'             => $pvid,
-                'receipt_date'     => $request->receipt_date,
-                'entry_date'       => $request->entry_date ?? now()->toDateString(),
-                'type'             => json_encode($partyTypes),
-                'party_id'         => json_encode($partyIds),
-                'party_amount'     => json_encode($partyAmounts),
+                'branch_id'         => $branchId,
+                'pvid'              => $pvid,
+                'receipt_date'      => $request->receipt_date,
+                'entry_date'        => $request->entry_date ?? now()->toDateString(),
+                'type'              => json_encode($partyTypes),
+                'party_id'          => json_encode($partyIds),
+                'party_amount'      => json_encode($partyAmounts),
                 'party_description' => json_encode($partyDescriptions),
-                'tel'              => json_encode($partyTels),
-                'remarks'          => $request->remarks,
-                'narration_id'     => json_encode($narrationIds),
-                'reference_no'     => json_encode($request->reference_no),
-                'row_account_head' => json_encode($request->row_account_head),
-                'row_account_id'   => json_encode($request->row_account_id),
-                'discount_value'   => json_encode($request->discount_value),
-                'amount'           => json_encode($request->amount),
-                'total_amount'     => $request->total_amount,
-                'status'           => 'active',
-                'processed'        => true,
+                'tel'               => json_encode($partyTels),
+                'remarks'           => $request->remarks,
+                'narration_id'      => json_encode($narrationIds),
+                'reference_no'      => json_encode($request->reference_no ?? []),
+                'row_account_head'  => json_encode($request->row_account_head ?? []),
+                'row_account_id'    => json_encode($request->row_account_id ?? []),
+                'discount_value'    => json_encode($request->discount_value ?? []),
+                'amount'            => json_encode($request->amount ?? []),
+                'total_amount'      => (float)$request->total_amount,
+                'status'            => 'active',
+                'processed'         => true,
             ];
 
             $voucher = PaymentVoucher::create($voucherData);
 
-            \App\Services\VoucherService::applyPaymentVoucher($voucher, array_merge($request->all(), [
+            $applied = \App\Services\VoucherService::applyPaymentVoucher($voucher, array_merge($request->all(), [
                 'party_type'        => $partyTypes,
                 'party_id'          => $partyIds,
                 'party_amount'      => $partyAmounts,
                 'party_description' => $partyDescriptions,
                 'party_tel'         => $partyTels,
-                'branch_id'    => $branchId,
-                'narration_id' => $narrationIds,
+                'branch_id'         => $branchId,
+                'narration_id'      => $narrationIds,
             ]), auth()->id());
+
+            if (!$applied) {
+                throw new \RuntimeException(\App\Services\VoucherService::$lastError ?: 'Failed to apply Payment Voucher ledger entries.');
+            }
 
             DB::commit();
             return redirect()->route('Payment-vochers')->with('success', 'Payment Voucher saved successfully!');
         } catch (\Exception $e) {
             DB::rollBack();
+            \Illuminate\Support\Facades\Log::error("Payment Voucher Store Error: " . $e->getMessage());
             return redirect()->route('Payment-vochers')->with('error', $e->getMessage());
         }
     }
@@ -1350,7 +1384,7 @@ class VoucherController extends Controller
         try {
             // Process Narrations
             $narrationIds = [];
-            if ($request->narration_id) {
+            if ($request->narration_id && is_array($request->narration_id)) {
                 foreach ($request->narration_id as $index => $narrId) {
                     $manualText = $request->narration_text[$index] ?? null;
                     if (empty($narrId) && !empty($manualText)) {
@@ -1365,6 +1399,12 @@ class VoucherController extends Controller
                 }
             }
 
+            $partyTypes        = $request->party_type ?? ($request->vendor_type ? (is_array($request->vendor_type) ? $request->vendor_type : [$request->vendor_type]) : []);
+            $partyIds          = $request->party_id ?? ($request->vendor_id ? (is_array($request->vendor_id) ? $request->vendor_id : [$request->vendor_id]) : []);
+            $partyAmounts      = $request->party_amount ?? [];
+            $partyTels         = $request->party_tel ?? ($request->tel ? (is_array($request->tel) ? $request->tel : [$request->tel]) : []);
+            $partyDescriptions = $request->party_description ?? [];
+
             // Branch handling: auto-detect from paying account so voucher branch always matches paying cashbook
             $detectedBranch = null;
             if (!empty($request->row_account_id)) {
@@ -1378,7 +1418,8 @@ class VoucherController extends Controller
             }
             if (!$detectedBranch && !empty($partyIds)) {
                 $firstPartyId = is_array($partyIds) ? ($partyIds[0] ?? null) : $partyIds;
-                if ($firstPartyId) {
+                $firstPartyType = is_array($partyTypes) ? ($partyTypes[0] ?? '') : $partyTypes;
+                if ($firstPartyId && $firstPartyType === 'vendor') {
                     $vendObj = Vendor::find($firstPartyId);
                     if ($vendObj && $vendObj->branch_id) {
                         $detectedBranch = (int) $vendObj->branch_id;
@@ -1387,12 +1428,6 @@ class VoucherController extends Controller
             }
             $branchId = $detectedBranch 
                 ?? ($request->filled('branch_id') && is_numeric($request->branch_id) && (int)$request->branch_id > 0 ? (int)$request->branch_id : (int)($voucher->branch_id ?? auth()->user()->branch_id ?? 1));
-
-            $partyTypes        = $request->party_type ?? ($request->vendor_type ? (is_array($request->vendor_type) ? $request->vendor_type : [$request->vendor_type]) : []);
-            $partyIds          = $request->party_id ?? ($request->vendor_id ? (is_array($request->vendor_id) ? $request->vendor_id : [$request->vendor_id]) : []);
-            $partyAmounts      = $request->party_amount ?? [];
-            $partyTels         = $request->party_tel ?? ($request->tel ? (is_array($request->tel) ? $request->tel : [$request->tel]) : []);
-            $partyDescriptions = $request->party_description ?? [];
 
             $updateData = array_merge($request->all(), [
                 'party_type'        => $partyTypes,
@@ -1404,7 +1439,10 @@ class VoucherController extends Controller
                 'branch_id'         => $branchId,
             ]);
 
-            \App\Services\VoucherService::updatePaymentVoucher($voucher, $updateData, auth()->id());
+            $updated = \App\Services\VoucherService::updatePaymentVoucher($voucher, $updateData, auth()->id());
+            if (!$updated) {
+                throw new \RuntimeException(\App\Services\VoucherService::$lastError ?: 'Failed to update Payment Voucher ledger entries.');
+            }
 
             DB::commit();
             return redirect()->route('all-Payment-vochers')->with('success', "Payment Voucher #{$voucher->pvid} updated successfully! Ledgers synchronized.");
@@ -1577,6 +1615,12 @@ class VoucherController extends Controller
 
     public function store_expense_vochers(Request $request)
     {
+        $request->validate([
+            'entry_date'   => 'required|date',
+            'amount'       => 'required|array',
+            'total_amount' => 'required|numeric|min:0.01',
+        ]);
+
         DB::beginTransaction();
         try {
             // Branch resolution
@@ -1589,71 +1633,77 @@ class VoucherController extends Controller
             $evid = ExpenseVoucher::generateInvoiceNo();
             $narrationIds = [];
 
-            foreach ($request->narration_id as $index => $narrId) {
-                $manualText = $request->narration_text[$index] ?? null;
-                $manualType = $request->narration_type_text[$index] ?? 'Manual';
+            if ($request->narration_id && is_array($request->narration_id)) {
+                foreach ($request->narration_id as $index => $narrId) {
+                    $manualText = $request->narration_text[$index] ?? null;
+                    $manualType = $request->narration_type_text[$index] ?? 'Manual';
 
-                if (empty($narrId) && !empty($manualText)) {
-                    // Auto expense_head set based on voucher type
-                    $expenseHead = 'Expense voucher';
-                    if (stripos($manualType, 'Receipt') !== false || $request->voucher_type == 'receipt') {
+                    if (empty($narrId) && !empty($manualText)) {
                         $expenseHead = 'Expense voucher';
+                        if (stripos($manualType, 'Receipt') !== false || $request->voucher_type == 'receipt') {
+                            $expenseHead = 'Expense voucher';
+                        }
+
+                        $new = \App\Models\Narration::create([
+                            'expense_head' => $expenseHead,
+                            'narration'    => $manualText,
+                        ]);
+
+                        $narrationIds[] = (string)$new->id;
+                    } else {
+                        $narrationIds[] = (string)$narrId;
                     }
-
-                    $new = \App\Models\Narration::create([
-                        'expense_head' => $expenseHead,
-                        'narration'    => $manualText,
-                    ]);
-
-                    $narrationIds[] = (string)$new->id; // store as string → ["7"]
-                } else {
-                    $narrationIds[] = (string)$narrId; // force string format
                 }
             }
             // Party arrays (support multiple parties)
-            $partyTypes   = $request->party_type ?? (isset($request->vendor_type) ? (is_array($request->vendor_type) ? $request->vendor_type : [$request->vendor_type]) : ['vendor']);
-            $partyIds     = $request->party_id ?? (isset($request->vendor_id) ? (is_array($request->vendor_id) ? $request->vendor_id : [$request->vendor_id]) : []);
-            $partyAmounts = $request->party_amount ?? [$request->total_amount];
-            $partyTels    = $request->party_tel ?? (isset($request->tel) ? (is_array($request->tel) ? $request->tel : [$request->tel]) : []);
+            $partyTypes        = $request->party_type ?? (isset($request->vendor_type) ? (is_array($request->vendor_type) ? $request->vendor_type : [$request->vendor_type]) : ['vendor']);
+            $partyIds          = $request->party_id ?? (isset($request->vendor_id) ? (is_array($request->vendor_id) ? $request->vendor_id : [$request->vendor_id]) : []);
+            $partyAmounts      = $request->party_amount ?? [$request->total_amount];
+            $partyTels         = $request->party_tel ?? (isset($request->tel) ? (is_array($request->tel) ? $request->tel : [$request->tel]) : []);
             $partyDescriptions = $request->party_description ?? [];
 
             $voucherData = [
-                'evid'             => $evid,
-                'branch_id'        => $branchId,
-                'entry_date'       => $request->entry_date,
-                'type'             => json_encode($partyTypes),
-                'party_id'         => json_encode($partyIds),
-                'party_amount'     => json_encode($partyAmounts),
+                'evid'              => $evid,
+                'branch_id'         => $branchId,
+                'entry_date'        => $request->entry_date,
+                'type'              => json_encode($partyTypes),
+                'party_id'          => json_encode($partyIds),
+                'party_amount'      => json_encode($partyAmounts),
                 'party_description' => json_encode($partyDescriptions),
-                'tel'              => json_encode($partyTels),
-                'remarks'          => $request->remarks,
-                'narration_id'     => json_encode($narrationIds),
-                'row_account_head' => json_encode($request->row_account_head),
-                'row_account_id'   => json_encode($request->row_account_id),
-                'row_description'  => json_encode($request->row_description ?? []),
-                'amount'           => json_encode($request->amount),
-                'total_amount'     => $request->total_amount,
-                'status'           => 'active',
-                'processed'        => true,
+                'tel'               => json_encode($partyTels),
+                'remarks'           => $request->remarks,
+                'narration_id'      => json_encode($narrationIds),
+                'row_account_head'  => json_encode($request->row_account_head ?? []),
+                'row_account_id'    => json_encode($request->row_account_id ?? []),
+                'row_description'   => json_encode($request->row_description ?? []),
+                'amount'            => json_encode($request->amount ?? []),
+                'total_amount'      => (float)$request->total_amount,
+                'status'            => 'active',
+                'processed'         => true,
             ];
 
             $voucher = ExpenseVoucher::create($voucherData);
 
-            \App\Services\VoucherService::applyExpenseVoucher($voucher, array_merge($request->all(), [
+            $applied = \App\Services\VoucherService::applyExpenseVoucher($voucher, array_merge($request->all(), [
                 'party_type'        => $partyTypes,
                 'party_id'          => $partyIds,
                 'party_amount'      => $partyAmounts,
                 'party_description' => $partyDescriptions,
                 'party_tel'         => $partyTels,
                 'row_description'   => $request->row_description ?? [],
-                'branch_id'    => $branchId,
-                'narration_id' => $narrationIds,
+                'branch_id'         => $branchId,
+                'narration_id'      => $narrationIds,
             ]), auth()->id());
+
+            if (!$applied) {
+                throw new \RuntimeException(\App\Services\VoucherService::$lastError ?: 'Failed to apply Expense Voucher ledger entries.');
+            }
 
             DB::commit();
             return redirect()->route('expense-vochers')->with('success', 'Expense Voucher saved successfully!');
         } catch (\Exception $e) {
             DB::rollBack();
+            \Illuminate\Support\Facades\Log::error("Expense Voucher Store Error: " . $e->getMessage());
             return redirect()->route('expense-vochers')->with('error', $e->getMessage());
         }
     }
@@ -1864,7 +1914,7 @@ class VoucherController extends Controller
         try {
             // Process Narrations
             $narrationIds = [];
-            if ($request->narration_id) {
+            if ($request->narration_id && is_array($request->narration_id)) {
                 foreach ($request->narration_id as $index => $narrId) {
                     $manualText = $request->narration_text[$index] ?? null;
                     if (empty($narrId) && !empty($manualText)) {
@@ -1879,7 +1929,13 @@ class VoucherController extends Controller
                 }
             }
 
-            // Branch handling: auto-detect from paying account so voucher branch always matches paying cashbook
+            $partyTypes        = $request->party_type ?? ($request->vendor_type ? (is_array($request->vendor_type) ? $request->vendor_type : [$request->vendor_type]) : []);
+            $partyIds          = $request->party_id ?? ($request->vendor_id ? (is_array($request->vendor_id) ? $request->vendor_id : [$request->vendor_id]) : []);
+            $partyAmounts      = $request->party_amount ?? [];
+            $partyTels         = $request->party_tel ?? ($request->tel ? (is_array($request->tel) ? $request->tel : [$request->tel]) : []);
+            $partyDescriptions = $request->party_description ?? [];
+
+            // Branch handling: auto-detect from paying/expense account so voucher branch matches
             $detectedBranch = null;
             if (!empty($request->row_account_id)) {
                 $firstAccId = is_array($request->row_account_id) ? ($request->row_account_id[0] ?? null) : $request->row_account_id;
@@ -1892,7 +1948,8 @@ class VoucherController extends Controller
             }
             if (!$detectedBranch && !empty($partyIds)) {
                 $firstPartyId = is_array($partyIds) ? ($partyIds[0] ?? null) : $partyIds;
-                if ($firstPartyId) {
+                $firstPartyType = is_array($partyTypes) ? ($partyTypes[0] ?? '') : $partyTypes;
+                if ($firstPartyId && $firstPartyType === 'vendor') {
                     $vendObj = Vendor::find($firstPartyId);
                     if ($vendObj && $vendObj->branch_id) {
                         $detectedBranch = (int) $vendObj->branch_id;
@@ -1901,12 +1958,6 @@ class VoucherController extends Controller
             }
             $branchId = $detectedBranch 
                 ?? ($request->filled('branch_id') && is_numeric($request->branch_id) && (int)$request->branch_id > 0 ? (int)$request->branch_id : (int)($voucher->branch_id ?? auth()->user()->branch_id ?? 1));
-
-            $partyTypes        = $request->party_type ?? ($request->vendor_type ? (is_array($request->vendor_type) ? $request->vendor_type : [$request->vendor_type]) : []);
-            $partyIds          = $request->party_id ?? ($request->vendor_id ? (is_array($request->vendor_id) ? $request->vendor_id : [$request->vendor_id]) : []);
-            $partyAmounts      = $request->party_amount ?? [];
-            $partyTels         = $request->party_tel ?? ($request->tel ? (is_array($request->tel) ? $request->tel : [$request->tel]) : []);
-            $partyDescriptions = $request->party_description ?? [];
 
             $updateData = array_merge($request->all(), [
                 'party_type'        => $partyTypes,
@@ -1918,7 +1969,10 @@ class VoucherController extends Controller
                 'branch_id'         => $branchId,
             ]);
 
-            \App\Services\VoucherService::updateExpenseVoucher($voucher, $updateData, auth()->id());
+            $updated = \App\Services\VoucherService::updateExpenseVoucher($voucher, $updateData, auth()->id());
+            if (!$updated) {
+                throw new \RuntimeException(\App\Services\VoucherService::$lastError ?: 'Failed to update Expense Voucher ledger entries.');
+            }
 
             DB::commit();
             return redirect()->route('all-expense-vochers')->with('success', "Expense Voucher #{$voucher->evid} updated successfully! Ledgers synchronized.");
@@ -2192,100 +2246,10 @@ class VoucherController extends Controller
                 'status'            => 'posted',
             ]);
 
-            // ─────────────────────────────────────────────────────────────
-            // DEBIT SIDE — typically the VENDOR (we are paying/reducing payable)
-            // ─────────────────────────────────────────────────────────────
-            if ($request->debit_party_type === 'vendor') {
-                $lastLedger = VendorLedger::where('vendor_id', $request->debit_party_id)
-                    ->where('branch_id', $branchId)
-                    ->orderBy('id', 'desc')
-                    ->first();
-
-                $vendor          = \App\Models\Vendor::find($request->debit_party_id);
-                $previousBalance = $lastLedger
-                    ? (float) $lastLedger->closing_balance
-                    : (float) ($vendor->opening_balance ?? 0);
-
-                VendorLedger::create([
-                    'vendor_id'        => $request->debit_party_id,
-                    'branch_id'        => $branchId,
-                    'admin_or_user_id' => Auth::id(),
-                    'transaction_date' => $request->voucher_date,
-                    'description'      => "Journal Voucher #$jvid — Debit",
-                    'opening_balance'  => $vendor->opening_balance ?? 0,
-                    'previous_balance' => $previousBalance,
-                    'debit_amount'     => $amount,   // Debit = Vendor payable reduced
-                    'credit_amount'    => 0,
-                    'closing_balance'  => $previousBalance - $amount,
-                ]);
-
-            } elseif ($request->debit_party_type === 'customer') {
-                $lastLedger = CustomerLedger::where('customer_id', $request->debit_party_id)
-                    ->orderBy('id', 'desc')
-                    ->first();
-
-                $customer        = \App\Models\Customer::find($request->debit_party_id);
-                $previousBalance = $lastLedger
-                    ? (float) $lastLedger->closing_balance
-                    : (float) ($customer->opening_balance ?? 0);
-
-                CustomerLedger::create([
-                    'customer_id'      => $request->debit_party_id,
-                    'admin_or_user_id' => Auth::id(),
-                    'previous_balance' => $previousBalance,
-                    'opening_balance'  => $customer->opening_balance ?? 0,
-                    'total_debit'      => $amount,
-                    'total_credit'     => 0,
-                    'closing_balance'  => $previousBalance + $amount, // Debit increases what customer owes
-                ]);
-            }
-
-            // ─────────────────────────────────────────────────────────────
-            // CREDIT SIDE — typically the CUSTOMER (reducing their receivable)
-            // ─────────────────────────────────────────────────────────────
-            if ($request->credit_party_type === 'customer') {
-                $lastLedger = CustomerLedger::where('customer_id', $request->credit_party_id)
-                    ->orderBy('id', 'desc')
-                    ->first();
-
-                $customer        = \App\Models\Customer::find($request->credit_party_id);
-                $previousBalance = $lastLedger
-                    ? (float) $lastLedger->closing_balance
-                    : (float) ($customer->opening_balance ?? 0);
-
-                CustomerLedger::create([
-                    'customer_id'      => $request->credit_party_id,
-                    'admin_or_user_id' => Auth::id(),
-                    'previous_balance' => $previousBalance,
-                    'opening_balance'  => $customer->opening_balance ?? 0,
-                    'total_debit'      => 0,
-                    'total_credit'     => $amount,
-                    'closing_balance'  => $previousBalance - $amount, // Credit reduces receivable
-                ]);
-
-            } elseif ($request->credit_party_type === 'vendor') {
-                $lastLedger = VendorLedger::where('vendor_id', $request->credit_party_id)
-                    ->where('branch_id', $branchId)
-                    ->orderBy('id', 'desc')
-                    ->first();
-
-                $vendor          = \App\Models\Vendor::find($request->credit_party_id);
-                $previousBalance = $lastLedger
-                    ? (float) $lastLedger->closing_balance
-                    : (float) ($vendor->opening_balance ?? 0);
-
-                VendorLedger::create([
-                    'vendor_id'        => $request->credit_party_id,
-                    'branch_id'        => $branchId,
-                    'admin_or_user_id' => Auth::id(),
-                    'transaction_date' => $request->voucher_date,
-                    'description'      => "Journal Voucher #$jvid — Credit",
-                    'opening_balance'  => $vendor->opening_balance ?? 0,
-                    'previous_balance' => $previousBalance,
-                    'debit_amount'     => 0,
-                    'credit_amount'    => $amount,
-                    'closing_balance'  => $previousBalance + $amount,
-                ]);
+            // Apply ledger effects via VoucherService (supports vendor, customer & account consistently with transaction_type + reference_id)
+            $applied = \App\Services\VoucherService::applyJournalVoucher($jv, $request->all(), auth()->id());
+            if (!$applied) {
+                throw new \RuntimeException(\App\Services\VoucherService::$lastError ?: 'Failed to apply Journal Voucher ledger entries.');
             }
 
             DB::commit();
@@ -2425,12 +2389,15 @@ class VoucherController extends Controller
         try {
             // 1. Reverse previous effects if not voided
             if ($jv->status !== 'voided') {
-                \App\Services\VoucherService::reverseJournalVoucher($jv, auth()->id(), false);
+                $reversed = \App\Services\VoucherService::reverseJournalVoucher($jv, auth()->id(), false);
+                if (!$reversed) {
+                    throw new \RuntimeException(\App\Services\VoucherService::$lastError ?: 'Failed to reverse previous Journal Voucher entries.');
+                }
             }
 
             // 2. Process Narrations
             $narrationIds = [];
-            if ($request->has('narration_id')) {
+            if ($request->has('narration_id') && is_array($request->narration_id)) {
                 foreach ($request->narration_id as $idx => $narrId) {
                     $manualText = $request->narration_text[$idx] ?? null;
                     if (empty($narrId) && !empty($manualText)) {
@@ -2465,7 +2432,10 @@ class VoucherController extends Controller
             ]);
 
             // 4. Apply new ledger effects
-            \App\Services\VoucherService::applyJournalVoucher($jv, $request->all(), auth()->id());
+            $applied = \App\Services\VoucherService::applyJournalVoucher($jv, $request->all(), auth()->id());
+            if (!$applied) {
+                throw new \RuntimeException(\App\Services\VoucherService::$lastError ?: 'Failed to apply Journal Voucher ledger entries.');
+            }
 
             DB::commit();
             return redirect()->route('journal.vouchers.index')

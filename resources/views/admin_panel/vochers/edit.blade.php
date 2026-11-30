@@ -774,6 +774,7 @@ $(document).ready(function () {
             var headId = $(this).val();
             var branchId = $('#branch_id').val() || '';
             var $sub = $(this).closest('.single-row').find('.singleAccountSub');
+            var prevVal = $sub.val();
             $sub.html('<option value="" class="select-loading">Loading...</option>');
 
             if (!headId) {
@@ -784,7 +785,8 @@ $(document).ready(function () {
             $.getJSON('{{ url("get-accounts-by-head") }}/' + headId, { branch_id: branchId }, function (res) {
                 var html = '<option value="">— Select Account —</option>';
                 (res || []).forEach(function (acc) {
-                    html += '<option value="' + acc.id + '">' + acc.title + '</option>';
+                    var sel = (String(acc.id) === String(prevVal)) ? 'selected' : '';
+                    html += '<option value="' + acc.id + '" ' + sel + '>' + acc.title + '</option>';
                 });
                 $sub.html(html);
             }).fail(function () {
@@ -899,6 +901,9 @@ $(document).ready(function () {
 
         // Single form submit validation
         $('#receiptForm').on('submit', function () {
+            if ($(this).data('submitting')) {
+                return false;
+            }
             var total = 0;
             var refVal = $('#singleVoucherRef').val() || '';
             $('.singleRowRef').val(refVal);
@@ -915,6 +920,8 @@ $(document).ready(function () {
             }
 
             $('#totalAmount').val(total.toFixed(2));
+            $(this).data('submitting', true);
+            $(this).find('button[type="submit"]').prop('disabled', true).text('Updating...');
             return true;
         });
 
@@ -1085,7 +1092,9 @@ $(document).ready(function () {
     // Account Head change
     $(document).on('change', '.rowAccountHead', function () {
         var headId = $(this).val();
+        var branchId = $('#branch_id').val() || '';
         var $rowAccountSub = $(this).closest('tr').find('.rowAccountSub');
+        var prevVal = $rowAccountSub.val();
 
         if (!headId) {
             $rowAccountSub.html('<option value="">— Select Account —</option>');
@@ -1097,10 +1106,12 @@ $(document).ready(function () {
         $.ajax({
             url: "/get-accounts-by-head/" + headId,
             type: "GET",
+            data: { branch_id: branchId },
             success: function (data) {
                 var options = '<option value="">— Select Account —</option>';
                 $.each(data, function (index, item) {
-                    options += `<option value="${item.id}">${item.title}</option>`;
+                    var selected = (String(item.id) === String(prevVal)) ? 'selected' : '';
+                    options += `<option value="${item.id}" ${selected}>${item.title}</option>`;
                 });
                 $rowAccountSub.html(options);
             }
@@ -1206,6 +1217,9 @@ $(document).ready(function () {
 
     // ─── FORM SUBMIT VALIDATION ──────────────────────────────────────────────
     $('#receiptForm').on('submit', function () {
+        if ($(this).data('submitting')) {
+            return false;
+        }
         var partyTotal   = 0;
         var accountTotal = 0;
 
@@ -1232,6 +1246,8 @@ $(document).ready(function () {
             return false;
         }
 
+        $(this).data('submitting', true);
+        $(this).find('button[type="submit"]').prop('disabled', true).text('Updating...');
         return true;
     });
 

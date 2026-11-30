@@ -603,6 +603,7 @@ $(document).ready(function () {
         var headId     = $(this).val();
         var branchId   = $('#branch_id').val() || '';
         var $subSelect = $(this).closest('tr').find('.rowAccountSub');
+        var prevVal    = $subSelect.val();
 
         $subSelect.html('<option value="" class="select-loading">Loading...</option>');
 
@@ -614,7 +615,8 @@ $(document).ready(function () {
         $.getJSON('{{ url("get-accounts-by-head") }}/' + headId, { branch_id: branchId }, function (res) {
             var html = '<option value="">— Select Account —</option>';
             res.forEach(function (acc) {
-                html += '<option value="' + acc.id + '">' + acc.title + '</option>';
+                var sel = (String(acc.id) === String(prevVal)) ? 'selected' : '';
+                html += '<option value="' + acc.id + '" ' + sel + '>' + acc.title + '</option>';
             });
             $subSelect.html(html);
         }).fail(function () {
@@ -732,6 +734,9 @@ $(document).ready(function () {
 
     // ─── FORM SUBMIT VALIDATION ──────────────────────────────────────────────
     $('#paymentForm').on('submit', function () {
+        if ($(this).data('submitting')) {
+            return false;
+        }
         var partyTotal   = 0;
         var accountTotal = 0;
 
@@ -758,6 +763,8 @@ $(document).ready(function () {
             return false;
         }
 
+        $(this).data('submitting', true);
+        $(this).find('button[type="submit"]').prop('disabled', true).text('Saving...');
         return true;
     });
 

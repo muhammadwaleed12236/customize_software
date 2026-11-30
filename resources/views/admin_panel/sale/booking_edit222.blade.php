@@ -2020,24 +2020,7 @@
                             }
                         }
                         
-                        if (!forceSale && (msg.toLowerCase().includes('stock') || msg.toLowerCase().includes('shop does not have product'))) {
-                            Swal.fire({
-                                icon: 'warning',
-                                title: 'Stock Limit Exceeded',
-                                html: msg.replace(/\n/g, '<br>') + '<br><br>Do you want to proceed with <strong style="color:red">negative stock</strong>?',
-                                showCancelButton: true,
-                                confirmButtonColor: '#d33',
-                                cancelButtonColor: '#3085d6',
-                                confirmButtonText: 'Yes, Proceed',
-                                cancelButtonText: 'No, Cancel',
-                            }).then((result) => {
-                                if (result.isConfirmed) {
-                                    postNowBranch(true);
-                                }
-                            });
-                        } else {
-                            showAlert('danger', msg);
-                        }
+                        showAlert('danger', msg);
                     }
                 });
             }).catch(function(err) {

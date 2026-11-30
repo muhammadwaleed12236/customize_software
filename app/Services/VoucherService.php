@@ -20,6 +20,113 @@ class VoucherService
 {
     public static string $lastError = '';
 
+    /**
+     * Safely delete AccountLedgerEntry rows belonging to a specific voucher without
+     * colliding on voucher_id across voucher types/prefixes (e.g. RET-, DSR-, IBP-, IBR-)
+     * or raw user reference_no strings (e.g. "UBL", "V # 1576").
+     *
+     * @return int[] Affected account IDs (already deduplicated, including $knownAccountIds)
+     */
+    private static function deleteVoucherLedgerEntries(
+        string $voucherType,
+        string $voucherNo,
+        ?int $voucherId = null,
+        array $knownAccountIds = []
+    ): array {
+        $validVoucherTypes = ['opening_balance', 'receipt', 'payment', 'expense', 'manual'];
+        $cleanType = in_array($voucherType, $validVoucherTypes) ? $voucherType : 'manual';
+
+        $allowedTypes = [$cleanType];
+        if ($cleanType !== 'manual' && !empty($voucherNo)) {
+            // Also clean any legacy manual reversal entries tagged with the exact voucher_no
+            $allowedTypes[] = 'manual';
+        }
+
+        $query = AccountLedgerEntry::where(function ($q) use ($cleanType, $allowedTypes, $voucherNo, $voucherId) {
+            if (!empty($voucherNo)) {
+                $q->where(function ($q1) use ($allowedTypes, $voucherNo) {
+                    $q1->where('voucher_no', $voucherNo)
+                       ->whereIn('voucher_type', $allowedTypes);
+                });
+            }
+
+            // Never match bare voucher_id across different prefixes like RET-11 vs PVID-011
+            if ($voucherId) {
+                $q->orWhere(function ($q2) use ($cleanType, $voucherNo, $voucherId) {
+                    $q2->where('voucher_type', $cleanType)
+                       ->where('voucher_id', $voucherId)
+                       ->where(function ($q3) use ($voucherNo) {
+                           $q3->whereNull('voucher_no')
+                              ->orWhere('voucher_no', '');
+                           if (!empty($voucherNo)) {
+                               $q3->orWhere('voucher_no', $voucherNo);
+                           }
+                       });
+                });
+            }
+        });
+
+        $existingAccIds = (clone $query)->pluck('account_id')->toArray();
+        $query->delete();
+
+        return array_values(array_unique(array_filter(array_map('intval', array_merge($knownAccountIds, $existingAccIds)))));
+    }
+
+    /**
+     * If a PaymentVoucher was auto-generated from a Purchase, remove its Purchase-linked VendorLedger payment rows
+     * using the [PVID-xxx] tag (or exact single-payment amount fallback for legacy rows).
+     *
+     * @return int[] Affected vendor IDs
+     */
+    private static function cleanPurchaseLinkedVendorLedgers(PaymentVoucher $voucher, string $pvid, array $fallbackVendorIds = []): array
+    {
+        $affectedVendorIds = [];
+
+        $tagged = VendorLedger::where('transaction_type', 'payment')
+            ->where('description', 'like', "%[{$pvid}]%")
+            ->get();
+
+        if ($tagged->isNotEmpty()) {
+            foreach ($tagged as $vl) {
+                $affectedVendorIds[] = (int)$vl->vendor_id;
+                $vl->delete();
+            }
+            return array_values(array_unique(array_filter($affectedVendorIds)));
+        }
+
+        // Legacy Purchase PV fallback: match by Purchase invoice_no in remarks
+        if (!empty($voucher->remarks) && preg_match('/Purchase\s+(?:Invoice|Inv\s*#?):\s*([A-Za-z0-9\-]+)/i', (string)$voucher->remarks, $m)) {
+            $invoiceNo = trim($m[1]);
+            $purchase = \App\Models\Purchase::where('invoice_no', $invoiceNo)->first();
+            if ($purchase && $purchase->vendor_id) {
+                $candidates = VendorLedger::where('vendor_id', $purchase->vendor_id)
+                    ->where('reference_id', (string)$purchase->id)
+                    ->where('transaction_type', 'payment')
+                    ->get();
+
+                $pvTotal = (float)$voucher->total_amount;
+                $candSum = (float)$candidates->sum('debit_amount');
+
+                if ($candidates->isNotEmpty() && abs($candSum - $pvTotal) <= 0.05) {
+                    foreach ($candidates as $vl) {
+                        $affectedVendorIds[] = (int)$vl->vendor_id;
+                        $vl->delete();
+                    }
+                } else {
+                    foreach ($candidates as $vl) {
+                        if (abs((float)$vl->debit_amount - $pvTotal) <= 0.05) {
+                            $affectedVendorIds[] = (int)$vl->vendor_id;
+                            $vl->delete();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique(array_filter(array_merge($affectedVendorIds, $fallbackVendorIds))));
+    }
+
     /* =========================================================================
      * 1. RECEIPTS VOUCHER (CRV / BRV)
      * ========================================================================= */
@@ -33,44 +140,16 @@ class VoucherService
         DB::beginTransaction();
         try {
             $totalAmount = (float) $voucher->total_amount;
-            $rvid        = $voucher->rvid;
+            $rvid        = (string) $voucher->rvid;
             $branchId    = (int)($voucher->branch_id ?? (auth()->check() ? auth()->user()->branch_id : 1));
 
-            // 1. REVERSE ACCOUNT SIDE: Extract accounts and delete AccountLedgerEntry for this receipt voucher
+            // 1. REVERSE ACCOUNT SIDE: Extract accounts and delete AccountLedgerEntry strictly for this receipt voucher
             $accounts = self::safeDecodeArray($voucher->row_account_id);
             if (empty($accounts) && !empty($voucher->row_account_id) && is_numeric($voucher->row_account_id)) {
                 $accounts = [(int)$voucher->row_account_id];
             }
 
-            $existingAccIds = AccountLedgerEntry::where(function($q) use ($rvid, $voucher) {
-                $q->where('voucher_no', $rvid);
-                if ($voucher->id) {
-                    $q->orWhere('voucher_id', $voucher->id);
-                }
-                $cleanRefs = self::safeDecodeArray($voucher->reference_no);
-                foreach ($cleanRefs as $ref) {
-                    $refStr = trim((string)$ref);
-                    if (!empty($refStr) && !in_array($refStr, ['[""]', '""', 'null', '[null]'])) {
-                        $q->orWhere('voucher_no', $refStr);
-                    }
-                }
-            })->pluck('account_id')->toArray();
-
-            $accounts = array_unique(array_filter(array_merge($accounts, $existingAccIds)));
-
-            AccountLedgerEntry::where(function($q) use ($rvid, $voucher) {
-                $q->where('voucher_no', $rvid);
-                if ($voucher->id) {
-                    $q->orWhere('voucher_id', $voucher->id);
-                }
-                $cleanRefs = self::safeDecodeArray($voucher->reference_no);
-                foreach ($cleanRefs as $ref) {
-                    $refStr = trim((string)$ref);
-                    if (!empty($refStr) && !in_array($refStr, ['[""]', '""', 'null', '[null]'])) {
-                        $q->orWhere('voucher_no', $refStr);
-                    }
-                }
-            })->delete();
+            $affectedAccountIds = self::deleteVoucherLedgerEntries('receipt', $rvid, $voucher->id ?: null, $accounts);
 
             // 2. REVERSE PARTY SIDE (Clean delete of customer/vendor ledgers and recalculation)
             $partyIds     = self::safeDecodeArray($voucher->party_id);
@@ -83,29 +162,40 @@ class VoucherService
                 $partyAmounts = [(float)$voucher->total_amount];
             }
 
-            $affectedAccountIds = $accounts;
+            // Collect & delete ALL customer/vendor ledger rows referencing $rvid (even if party changed earlier)
+            $affectedCustomerIds = CustomerLedger::where('reference_id', $rvid)->pluck('customer_id')->toArray();
+            CustomerLedger::where('reference_id', $rvid)->delete();
+
+            $affectedVendorRows = VendorLedger::where('reference_id', $rvid)->get(['vendor_id', 'branch_id']);
+            VendorLedger::where('reference_id', $rvid)->delete();
 
             foreach ($partyIds as $idx => $pId) {
                 if (!$pId) continue;
-                $pType   = $partyTypes[$idx] ?? ($partyTypes[0] ?? 'customer');
-                $pAmount = isset($partyAmounts[$idx]) && is_numeric($partyAmounts[$idx])
-                    ? (float)$partyAmounts[$idx]
-                    : (count($partyIds) === 1 ? $totalAmount : 0);
-
+                $pType = $partyTypes[$idx] ?? ($partyTypes[0] ?? 'customer');
                 if ($pType === 'customer' || $pType === 'walkin' || $pType === 'SALE_RECEIPT') {
-                    CustomerLedger::where('reference_id', $rvid)->where('customer_id', $pId)->delete();
-                    self::recalculateCustomerLedger((int)$pId);
+                    $affectedCustomerIds[] = (int)$pId;
                 } elseif ($pType === 'vendor') {
-                    VendorLedger::where('reference_id', $rvid)->where('vendor_id', $pId)->delete();
-                    self::recalculateVendorLedger((int)$pId, $branchId);
-                } elseif (is_numeric($pType)) {
-                    $affectedAccountIds[] = (int)$pId;
+                    $affectedVendorRows->push((object)['vendor_id' => (int)$pId, 'branch_id' => $branchId]);
+                } elseif (is_numeric($pType) || is_numeric($pId)) {
+                    $affectedAccountIds[] = (int)(is_numeric($pId) ? $pId : $pType);
                 }
             }
 
+            foreach (array_unique(array_filter(array_map('intval', $affectedCustomerIds))) as $cId) {
+                self::recalculateCustomerLedger($cId);
+            }
+            $vendorPairs = [];
+            foreach ($affectedVendorRows as $vr) {
+                $key = ((int)$vr->vendor_id) . ':' . ((int)($vr->branch_id ?? 0));
+                $vendorPairs[$key] = [(int)$vr->vendor_id, (int)($vr->branch_id ?? 0)];
+            }
+            foreach ($vendorPairs as [$vId, $vBr]) {
+                self::recalculateVendorLedger($vId, $vBr);
+            }
+
             // Recalculate running balance for affected accounts
-            foreach (array_unique(array_filter($affectedAccountIds)) as $accId) {
-                AccountLedgerEntry::recalculateRunningBalance((int)$accId);
+            foreach (array_unique(array_filter(array_map('intval', $affectedAccountIds))) as $accId) {
+                AccountLedgerEntry::recalculateRunningBalance($accId);
             }
 
             // 3. Mark Voucher Status
@@ -132,10 +222,19 @@ class VoucherService
     public static function applyReceiptVoucher(ReceiptsVoucher $voucher, array $data, $userId): bool
     {
         $totalAmount = (float)($data['total_amount'] ?? $voucher->total_amount);
-        $rvid        = $voucher->rvid;
+        $rvid        = (string)$voucher->rvid;
         $branchId    = (int)($data['branch_id'] ?? $voucher->branch_id ?? 1);
         $receiptDate = $data['receipt_date'] ?? $voucher->receipt_date ?? now()->toDateString();
         $remarks     = $data['remarks'] ?? $voucher->remarks ?? '';
+
+        // Clear any existing ledger rows strictly belonging to this voucher (idempotent safety)
+        $affectedAccountIds = self::deleteVoucherLedgerEntries('receipt', $rvid, $voucher->id ?: null);
+
+        $affectedCustomerIds = CustomerLedger::where('reference_id', $rvid)->pluck('customer_id')->toArray();
+        CustomerLedger::where('reference_id', $rvid)->delete();
+
+        $affectedVendorRows = VendorLedger::where('reference_id', $rvid)->get(['vendor_id', 'branch_id']);
+        VendorLedger::where('reference_id', $rvid)->delete();
 
         // Decode Party arrays
         $partyIds = is_array($data['party_id'] ?? null)
@@ -152,6 +251,10 @@ class VoucherService
             ? $data['party_amount']
             : self::safeDecodeArray($voucher->party_amount);
 
+        $partyDescriptions = is_array($data['party_description'] ?? null)
+            ? $data['party_description']
+            : (isset($voucher->party_description) ? self::safeDecodeArray($voucher->party_description) : []);
+
         if (empty($partyIds) && !empty($voucher->party_id)) {
             $partyIds     = [$voucher->party_id];
             $partyTypes   = [$voucher->type];
@@ -165,6 +268,7 @@ class VoucherService
             $partyAmount = isset($partyAmounts[$idx]) && is_numeric($partyAmounts[$idx])
                 ? (float)$partyAmounts[$idx]
                 : (count($partyIds) === 1 ? $totalAmount : 0);
+            $pDesc = trim((string)($partyDescriptions[$idx] ?? ''));
 
             if ($partyAmount <= 0) continue;
 
@@ -191,7 +295,7 @@ class VoucherService
                     'created_at'       => !empty($voucher->receipt_date) ? (Carbon::parse($voucher->receipt_date)->isToday() ? now() : Carbon::parse($voucher->receipt_date)->setTime(12, 0, 0)) : now(),
                 ]);
 
-                self::recalculateCustomerLedger((int)$partyId);
+                $affectedCustomerIds[] = (int)$partyId;
             } elseif ($partyType === 'vendor') {
                 $lastLedger = VendorLedger::where('vendor_id', $partyId)
                     ->where('branch_id', $branchId)
@@ -218,22 +322,26 @@ class VoucherService
                     'reference_id'     => $rvid,
                 ]);
 
-                self::recalculateVendorLedger((int)$partyId, $branchId);
+                $affectedVendorRows->push((object)['vendor_id' => (int)$partyId, 'branch_id' => $branchId]);
             } elseif (is_numeric($partyType) || in_array(strtolower(trim((string)$partyType)), ['account', 'ledger']) || !in_array(strtolower(trim((string)$partyType)), ['vendor', 'customer', 'walkin', 'sale_receipt'])) {
-                $account = Account::find($partyId);
+                $targetAccId = is_numeric($partyId) ? (int)$partyId : (int)$partyType;
+                $account = Account::find($targetAccId);
                 if ($account) {
+                    $partySideDesc = "Receipt Voucher Party Side: " . ($pDesc !== '' ? ($pDesc . ($remarks ? " ({$remarks})" : '')) : ($remarks ?: 'N/A'));
                     self::postLedgerEntry(
                         $account->id,
                         'receipt',
                         $rvid,
                         $voucher->id,
                         $receiptDate,
-                        "Receipt Voucher Party Side: " . ($remarks ?: 'N/A'),
+                        $partySideDesc,
                         0,
                         $partyAmount,
-                        $userId
+                        $userId,
+                        true,
+                        true
                     );
-                    AccountLedgerEntry::recalculateRunningBalance((int)$account->id);
+                    $affectedAccountIds[] = (int)$account->id;
                 }
             }
         }
@@ -264,9 +372,26 @@ class VoucherService
                 "Receipt from Party: " . ($remarks ?: "Voucher #{$rvid}"),
                 $totalAccAmount,
                 0,
-                $userId
+                $userId,
+                true,
+                true
             );
-            AccountLedgerEntry::recalculateRunningBalance((int)$accId);
+            $affectedAccountIds[] = (int)$accId;
+        }
+
+        foreach (array_unique(array_filter(array_map('intval', $affectedCustomerIds))) as $cId) {
+            self::recalculateCustomerLedger($cId);
+        }
+        $vendorPairs = [];
+        foreach ($affectedVendorRows as $vr) {
+            $key = ((int)$vr->vendor_id) . ':' . ((int)($vr->branch_id ?? 0));
+            $vendorPairs[$key] = [(int)$vr->vendor_id, (int)($vr->branch_id ?? 0)];
+        }
+        foreach ($vendorPairs as [$vId, $vBr]) {
+            self::recalculateVendorLedger($vId, $vBr);
+        }
+        foreach (array_unique(array_filter(array_map('intval', $affectedAccountIds))) as $accId) {
+            AccountLedgerEntry::recalculateRunningBalance($accId);
         }
 
         return true;
@@ -278,10 +403,14 @@ class VoucherService
      */
     public static function updateReceiptVoucher(ReceiptsVoucher $voucher, array $data, $userId): bool
     {
+        self::$lastError = '';
         DB::beginTransaction();
         try {
             // 1. Cleanly revert old ledger effects
-            self::reverseReceiptVoucher($voucher, $userId, false);
+            if (!self::reverseReceiptVoucher($voucher, $userId, false)) {
+                DB::rollBack();
+                return false;
+            }
 
             // 2. Parse party arrays
             $partyTypes   = $data['party_type'] ?? (isset($data['vendor_type']) ? (is_array($data['vendor_type']) ? $data['vendor_type'] : [$data['vendor_type']]) : []);
@@ -319,12 +448,16 @@ class VoucherService
             ]);
 
             // 4. Apply new ledger effects
-            self::applyReceiptVoucher($voucher, $data, $userId);
+            if (!self::applyReceiptVoucher($voucher, $data, $userId)) {
+                DB::rollBack();
+                return false;
+            }
 
             DB::commit();
             return true;
         } catch (\Exception $e) {
             DB::rollBack();
+            self::$lastError = $e->getMessage();
             Log::error("Receipt Voucher Update Error: " . $e->getMessage());
             return false;
         }
@@ -345,7 +478,10 @@ class VoucherService
         DB::beginTransaction();
         try {
             // 1. Cleanly remove any leftover/dangling ledger entries if any exist
-            self::reverseReceiptVoucher($voucher, $userId, false);
+            if (!self::reverseReceiptVoucher($voucher, $userId, false)) {
+                DB::rollBack();
+                return false;
+            }
 
             // 2. Re-apply all ledger effects (both party side and account side)
             $success = self::applyReceiptVoucher($voucher, [], $userId);
@@ -383,79 +519,67 @@ class VoucherService
         DB::beginTransaction();
         try {
             $totalAmount = (float) $voucher->total_amount;
-            $pvid        = $voucher->pvid;
+            $pvid        = (string) $voucher->pvid;
             $branchId    = (int)($voucher->branch_id ?? (auth()->check() ? auth()->user()->branch_id : 1));
 
-            // 1. REVERSE ROW ACCOUNTS: Extract accounts and delete AccountLedgerEntry for this payment voucher
+            // 1. REVERSE ROW ACCOUNTS: Extract accounts and delete AccountLedgerEntry strictly for this payment voucher
             $accounts = self::safeDecodeArray($voucher->row_account_id);
             if (empty($accounts) && !empty($voucher->row_account_id) && is_numeric($voucher->row_account_id)) {
                 $accounts = [(int)$voucher->row_account_id];
             }
 
-            $existingAccIds = AccountLedgerEntry::where(function($q) use ($pvid, $voucher) {
-                $q->where('voucher_no', $pvid);
-                if ($voucher->id) {
-                    $q->orWhere('voucher_id', $voucher->id);
-                }
-                $cleanRefs = self::safeDecodeArray($voucher->reference_no);
-                foreach ($cleanRefs as $ref) {
-                    $refStr = trim((string)$ref);
-                    if (!empty($refStr) && !in_array($refStr, ['[""]', '""', 'null', '[null]'])) {
-                        $q->orWhere('voucher_no', $refStr);
-                    }
-                }
-            })->pluck('account_id')->toArray();
-
-            $accounts = array_unique(array_filter(array_merge($accounts, $existingAccIds)));
-
-            AccountLedgerEntry::where(function($q) use ($pvid, $voucher) {
-                $q->where('voucher_no', $pvid);
-                if ($voucher->id) {
-                    $q->orWhere('voucher_id', $voucher->id);
-                }
-                $cleanRefs = self::safeDecodeArray($voucher->reference_no);
-                foreach ($cleanRefs as $ref) {
-                    $refStr = trim((string)$ref);
-                    if (!empty($refStr) && !in_array($refStr, ['[""]', '""', 'null', '[null]'])) {
-                        $q->orWhere('voucher_no', $refStr);
-                    }
-                }
-            })->delete();
+            $affectedAccountIds = self::deleteVoucherLedgerEntries('payment', $pvid, $voucher->id ?: null, $accounts);
 
             // 2. REVERSE PARTY SIDE (Vendor/Customer/Account ledgers)
             $partyIds     = self::safeDecodeArray($voucher->party_id);
             $partyTypes   = self::safeDecodeArray($voucher->type);
-            $partyAmounts = self::safeDecodeArray($voucher->party_amount);
 
             if (empty($partyIds) && !empty($voucher->party_id)) {
-                $partyIds     = [$voucher->party_id];
-                $partyTypes   = [$voucher->type];
-                $partyAmounts = [(float)$voucher->total_amount];
+                $partyIds   = [$voucher->party_id];
+                $partyTypes = [$voucher->type];
             }
 
-            $affectedAccountIds = $accounts;
+            $affectedVendorRows = VendorLedger::where('reference_id', $pvid)->get(['vendor_id', 'branch_id']);
+            VendorLedger::where('reference_id', $pvid)->delete();
+
+            // Clean any Purchase-linked VendorLedger payment rows (whose reference_id is $purchase->id)
+            $purchaseVendorIds = self::cleanPurchaseLinkedVendorLedgers($voucher, $pvid);
+            foreach ($purchaseVendorIds as $pvVendId) {
+                $affectedVendorRows->push((object)['vendor_id' => (int)$pvVendId, 'branch_id' => $branchId]);
+            }
+
+            $affectedCustomerIds = CustomerLedger::where('reference_id', $pvid)->pluck('customer_id')->toArray();
+            CustomerLedger::where('reference_id', $pvid)->delete();
 
             foreach ($partyIds as $idx => $pId) {
                 if (!$pId) continue;
-                $pType   = $partyTypes[$idx] ?? ($partyTypes[0] ?? 'vendor');
-                $pAmount = isset($partyAmounts[$idx]) && is_numeric($partyAmounts[$idx])
-                    ? (float)$partyAmounts[$idx]
-                    : (count($partyIds) === 1 ? $totalAmount : 0);
+                $pType = $partyTypes[$idx] ?? ($partyTypes[0] ?? 'vendor');
 
                 if ($pType === 'vendor') {
-                    VendorLedger::where('reference_id', $pvid)->where('vendor_id', $pId)->delete();
-                    self::recalculateVendorLedger((int)$pId, $branchId);
+                    $affectedVendorRows->push((object)['vendor_id' => (int)$pId, 'branch_id' => $branchId]);
                 } elseif ($pType === 'customer' || $pType === 'walkin') {
-                    CustomerLedger::where('reference_id', $pvid)->where('customer_id', $pId)->delete();
-                    self::recalculateCustomerLedger((int)$pId);
-                } elseif (is_numeric($pType)) {
-                    $affectedAccountIds[] = (int)$pId;
+                    $affectedCustomerIds[] = (int)$pId;
+                } elseif (is_numeric($pType) || in_array(strtolower(trim((string)$pType)), ['account', 'ledger']) || !in_array(strtolower(trim((string)$pType)), ['vendor', 'customer', 'walkin', 'sale_receipt', 'local_market'])) {
+                    $affectedAccountIds[] = (int)(is_numeric($pId) ? $pId : $pType);
                 }
             }
 
+            $vendorPairs = [];
+            foreach ($affectedVendorRows as $vr) {
+                $key = ((int)$vr->vendor_id) . ':' . ((int)($vr->branch_id ?? 0));
+                $vendorPairs[$key] = [(int)$vr->vendor_id, (int)($vr->branch_id ?? 0)];
+            }
+            foreach ($vendorPairs as [$vId, $vBr]) {
+                self::recalculateVendorLedger($vId, $vBr);
+            }
+
+            foreach (array_unique(array_filter(array_map('intval', $affectedCustomerIds))) as $cId) {
+                self::recalculateCustomerLedger($cId);
+            }
+
             // Recalculate running balance for affected accounts
-            foreach (array_unique(array_filter($affectedAccountIds)) as $accId) {
-                AccountLedgerEntry::recalculateRunningBalance((int)$accId);
+            foreach (array_unique(array_filter(array_map('intval', $affectedAccountIds))) as $accId) {
+                AccountLedgerEntry::recalculateRunningBalance($accId);
             }
 
             // 3. Mark Voucher Status
@@ -482,10 +606,19 @@ class VoucherService
     public static function applyPaymentVoucher(PaymentVoucher $voucher, array $data, $userId): bool
     {
         $totalAmount = (float)($data['total_amount'] ?? $voucher->total_amount);
-        $pvid        = $voucher->pvid;
+        $pvid        = (string)$voucher->pvid;
         $branchId    = (int)($data['branch_id'] ?? $voucher->branch_id ?? (auth()->user()->branch_id ?? 1));
         $receiptDate = $data['receipt_date'] ?? $voucher->receipt_date ?? now()->toDateString();
         $remarks     = $data['remarks'] ?? $voucher->remarks ?? '';
+
+        // Clear any existing ledger entries strictly belonging to this voucher (idempotent safety)
+        $affectedAccountIds = self::deleteVoucherLedgerEntries('payment', $pvid, $voucher->id ?: null);
+
+        $affectedVendorRows = VendorLedger::where('reference_id', $pvid)->get(['vendor_id', 'branch_id']);
+        VendorLedger::where('reference_id', $pvid)->delete();
+
+        $affectedCustomerIds = CustomerLedger::where('reference_id', $pvid)->pluck('customer_id')->toArray();
+        CustomerLedger::where('reference_id', $pvid)->delete();
 
         // 1. EXTRACT & RESOLVE PARTIES INFORMATION
         $partyIds = is_array($data['party_id'] ?? null)
@@ -599,6 +732,7 @@ class VoucherService
                         0,
                         $take,
                         $userId,
+                        true,
                         true
                     );
                 }
@@ -617,14 +751,15 @@ class VoucherService
                         0,
                         $accRemaining,
                         $userId,
+                        true,
                         true
                     );
                 }
 
-                AccountLedgerEntry::recalculateRunningBalance((int)$accId);
+                $affectedAccountIds[] = (int)$accId;
             }
         } else {
-            // Single party or no party: post single entry
+            // Single party or no party: post single entry per paying account
             $partyName = !empty($partiesInfo[0]['name']) ? $partiesInfo[0]['name'] : '';
             $partyDesc = !empty($partiesInfo[0]['description']) ? $partiesInfo[0]['description'] : '';
             $desc = "Payment Voucher #{$pvid}" . ($partyName ? " - {$partyName}" : "");
@@ -646,9 +781,10 @@ class VoucherService
                     0,
                     $totalAccAmount,
                     $userId,
-                    false
+                    true,
+                    true
                 );
-                AccountLedgerEntry::recalculateRunningBalance((int)$accId);
+                $affectedAccountIds[] = (int)$accId;
             }
         }
 
@@ -657,6 +793,7 @@ class VoucherService
             $partyId     = $p['id'];
             $partyType   = $p['type'];
             $partyAmount = $p['amount'];
+            $pDesc       = $p['description'] ?? '';
 
             if ($partyType === 'vendor') {
                 $lastLedger = VendorLedger::where('vendor_id', $partyId)
@@ -673,7 +810,7 @@ class VoucherService
                     'branch_id'        => $branchId,
                     'admin_or_user_id' => $userId,
                     'transaction_date' => $receiptDate,
-                    'description'      => "Payment Voucher #{$pvid}" . ($remarks ? " - {$remarks}" : ""),
+                    'description'      => "Payment Voucher #{$pvid}" . ($pDesc ? " - {$pDesc}" : "") . ($remarks ? " - {$remarks}" : ""),
                     'created_at'       => !empty($voucher->receipt_date) ? (Carbon::parse($voucher->receipt_date)->isToday() ? now() : Carbon::parse($voucher->receipt_date)->setTime(12, 0, 0)) : now(),
                     'opening_balance'  => $previousBalance,
                     'previous_balance' => $previousBalance,
@@ -684,7 +821,7 @@ class VoucherService
                     'reference_id'     => $pvid,
                 ]);
 
-                self::recalculateVendorLedger((int)$partyId, $branchId);
+                $affectedVendorRows->push((object)['vendor_id' => (int)$partyId, 'branch_id' => $branchId]);
             } elseif ($partyType === 'customer' || $partyType === 'walkin') {
                 $lastLedger = CustomerLedger::where('customer_id', $partyId)
                     ->orderByRaw("COALESCE(created_at, '1970-01-01') DESC")
@@ -704,28 +841,47 @@ class VoucherService
                     'closing_balance'  => $previousBalance + $partyAmount,
                     'transaction_type' => 'payment',
                     'reference_id'     => $pvid,
-                    'description'      => "Payment Voucher #{$pvid}" . ($remarks ? " - {$remarks}" : ""),
+                    'description'      => "Payment Voucher #{$pvid}" . ($pDesc ? " - {$pDesc}" : "") . ($remarks ? " - {$remarks}" : ""),
                     'created_at'       => !empty($voucher->receipt_date) ? (Carbon::parse($voucher->receipt_date)->isToday() ? now() : Carbon::parse($voucher->receipt_date)->setTime(12, 0, 0)) : now(),
                 ]);
 
-                self::recalculateCustomerLedger((int)$partyId);
-            } elseif (is_numeric($partyType) || in_array(strtolower(trim((string)$partyType)), ['account', 'ledger']) || !in_array(strtolower(trim((string)$partyType)), ['vendor', 'customer', 'walkin', 'sale_receipt'])) {
-                $account = Account::find($partyId);
+                $affectedCustomerIds[] = (int)$partyId;
+            } elseif (is_numeric($partyType) || in_array(strtolower(trim((string)$partyType)), ['account', 'ledger']) || !in_array(strtolower(trim((string)$partyType)), ['vendor', 'customer', 'walkin', 'sale_receipt', 'local_market'])) {
+                $targetAccId = is_numeric($partyId) ? (int)$partyId : (int)$partyType;
+                $account = Account::find($targetAccId);
                 if ($account) {
+                    $partySideDesc = "Payment Voucher Party Side: " . ($pDesc !== '' ? ($pDesc . ($remarks ? " ({$remarks})" : '')) : ($remarks ?: 'N/A'));
                     self::postLedgerEntry(
                         $account->id,
                         'payment',
                         $pvid,
                         $voucher->id,
                         $receiptDate,
-                        "Payment Voucher Party Side: " . ($remarks ?: 'N/A'),
+                        $partySideDesc,
                         $partyAmount,
                         0,
-                        $userId
+                        $userId,
+                        true,
+                        true
                     );
-                    AccountLedgerEntry::recalculateRunningBalance((int)$account->id);
+                    $affectedAccountIds[] = (int)$account->id;
                 }
             }
+        }
+
+        $vendorPairs = [];
+        foreach ($affectedVendorRows as $vr) {
+            $key = ((int)$vr->vendor_id) . ':' . ((int)($vr->branch_id ?? 0));
+            $vendorPairs[$key] = [(int)$vr->vendor_id, (int)($vr->branch_id ?? 0)];
+        }
+        foreach ($vendorPairs as [$vId, $vBr]) {
+            self::recalculateVendorLedger($vId, $vBr);
+        }
+        foreach (array_unique(array_filter(array_map('intval', $affectedCustomerIds))) as $cId) {
+            self::recalculateCustomerLedger($cId);
+        }
+        foreach (array_unique(array_filter(array_map('intval', $affectedAccountIds))) as $accId) {
+            AccountLedgerEntry::recalculateRunningBalance($accId);
         }
 
         return true;
@@ -736,10 +892,14 @@ class VoucherService
      */
     public static function updatePaymentVoucher(PaymentVoucher $voucher, array $data, $userId): bool
     {
+        self::$lastError = '';
         DB::beginTransaction();
         try {
             // 1. Revert old ledger effects
-            self::reversePaymentVoucher($voucher, $userId, false);
+            if (!self::reversePaymentVoucher($voucher, $userId, false)) {
+                DB::rollBack();
+                return false;
+            }
 
             // 2. Parse party arrays
             $partyTypes   = $data['party_type'] ?? (isset($data['vendor_type']) ? (is_array($data['vendor_type']) ? $data['vendor_type'] : [$data['vendor_type']]) : []);
@@ -777,12 +937,16 @@ class VoucherService
             ]);
 
             // 4. Apply new ledger effects
-            self::applyPaymentVoucher($voucher, $data, $userId);
+            if (!self::applyPaymentVoucher($voucher, $data, $userId)) {
+                DB::rollBack();
+                return false;
+            }
 
             DB::commit();
             return true;
         } catch (\Exception $e) {
             DB::rollBack();
+            self::$lastError = $e->getMessage();
             Log::error("Payment Voucher Update Error: " . $e->getMessage());
             return false;
         }
@@ -803,7 +967,10 @@ class VoucherService
         DB::beginTransaction();
         try {
             // 1. Cleanly remove any leftover/dangling ledger entries if any exist
-            self::reversePaymentVoucher($voucher, $userId, false);
+            if (!self::reversePaymentVoucher($voucher, $userId, false)) {
+                DB::rollBack();
+                return false;
+            }
 
             // 2. Re-apply all ledger effects (both row accounts and party side)
             $success = self::applyPaymentVoucher($voucher, [], $userId);
@@ -839,88 +1006,68 @@ class VoucherService
     {
         DB::beginTransaction();
         try {
-            $totalAmount = (float) $voucher->total_amount;
-            $evid        = $voucher->evid;
-            $date        = now()->toDateString();
+            $evid        = (string) $voucher->evid;
             $branchId    = (int)($voucher->branch_id ?? (auth()->check() ? auth()->user()->branch_id : 1));
 
-            // 1. REVERSE EXPENSE ACCOUNTS (Row side: Debited originally, now Credited back)
+            // 1. REVERSE EXPENSE ACCOUNTS: Delete AccountLedgerEntry strictly for this expense voucher
             $accounts = self::safeDecodeArray($voucher->row_account_id);
             if (empty($accounts) && !empty($voucher->row_account_id) && is_numeric($voucher->row_account_id)) {
                 $accounts = [(int)$voucher->row_account_id];
             }
 
-            $existingAccIds = AccountLedgerEntry::where(function($q) use ($evid, $voucher) {
-                $q->where('voucher_no', $evid);
-                if ($voucher->id) {
-                    $q->orWhere('voucher_id', $voucher->id);
-                }
-                $cleanRefs = self::safeDecodeArray($voucher->reference_no);
-                foreach ($cleanRefs as $ref) {
-                    $refStr = trim((string)$ref);
-                    if (!empty($refStr) && !in_array($refStr, ['[""]', '""', 'null', '[null]'])) {
-                        $q->orWhere('voucher_no', $refStr);
-                    }
-                }
-            })->pluck('account_id')->toArray();
-
-            $accounts = array_unique(array_filter(array_merge($accounts, $existingAccIds)));
-
-            // 1. REVERSE EXPENSE ACCOUNTS: Delete AccountLedgerEntry for this expense voucher
-            AccountLedgerEntry::where(function($q) use ($evid, $voucher) {
-                $q->where('voucher_no', $evid);
-                if ($voucher->id) {
-                    $q->orWhere('voucher_id', $voucher->id);
-                }
-                $cleanRefs = self::safeDecodeArray($voucher->reference_no);
-                foreach ($cleanRefs as $ref) {
-                    $refStr = trim((string)$ref);
-                    if (!empty($refStr) && !in_array($refStr, ['[""]', '""', 'null', '[null]'])) {
-                        $q->orWhere('voucher_no', $refStr);
-                    }
-                }
-            })->delete();
+            $affectedAccountIds = self::deleteVoucherLedgerEntries('expense', $evid, $voucher->id ?: null, $accounts);
 
             // 2. REVERSE PAYMENT SOURCE / PARTY SIDE
-            $partyIds     = self::safeDecodeArray($voucher->party_id);
-            $partyTypes   = self::safeDecodeArray($voucher->type);
-            $partyAmounts = self::safeDecodeArray($voucher->party_amount);
+            $partyIds   = self::safeDecodeArray($voucher->party_id);
+            $partyTypes = self::safeDecodeArray($voucher->type);
 
             if (empty($partyIds) && !empty($voucher->party_id)) {
-                $partyIds     = [$voucher->party_id];
-                $partyTypes   = [$voucher->type];
-                $partyAmounts = [(float)$voucher->total_amount];
+                $partyIds   = [$voucher->party_id];
+                $partyTypes = [$voucher->type];
             }
 
-            $affectedAccountIds = $accounts;
+            $affectedVendorRows = VendorLedger::where('reference_id', $evid)->get(['vendor_id', 'branch_id']);
+            VendorLedger::where('reference_id', $evid)->delete();
+
+            $affectedCustomerIds = CustomerLedger::where('reference_id', $evid)->pluck('customer_id')->toArray();
+            CustomerLedger::where('reference_id', $evid)->delete();
 
             foreach ($partyIds as $idx => $pId) {
                 if (!$pId) continue;
-                $pType   = $partyTypes[$idx] ?? ($partyTypes[0] ?? 'vendor');
-                $pAmount = isset($partyAmounts[$idx]) && is_numeric($partyAmounts[$idx])
-                    ? (float)$partyAmounts[$idx]
-                    : (count($partyIds) === 1 ? $totalAmount : 0);
+                $pType = $partyTypes[$idx] ?? ($partyTypes[0] ?? 'vendor');
 
                 if ($pType === 'vendor') {
-                    VendorLedger::where('reference_id', $evid)->where('vendor_id', $pId)->delete();
-                    self::recalculateVendorLedger((int)$pId, $branchId);
+                    $affectedVendorRows->push((object)['vendor_id' => (int)$pId, 'branch_id' => $branchId]);
                 } elseif ($pType === 'customer' || $pType === 'walkin') {
-                    CustomerLedger::where('reference_id', $evid)->where('customer_id', $pId)->delete();
-                    self::recalculateCustomerLedger((int)$pId);
+                    $affectedCustomerIds[] = (int)$pId;
                 } else {
-                    $accountId = is_numeric($pId) ? $pId : $pType;
-                    $affectedAccountIds[] = (int)$accountId;
+                    $accountId = is_numeric($pId) ? (int)$pId : (int)$pType;
+                    $affectedAccountIds[] = $accountId;
                 }
             }
 
+            $vendorPairs = [];
+            foreach ($affectedVendorRows as $vr) {
+                $key = ((int)$vr->vendor_id) . ':' . ((int)($vr->branch_id ?? 0));
+                $vendorPairs[$key] = [(int)$vr->vendor_id, (int)($vr->branch_id ?? 0)];
+            }
+            foreach ($vendorPairs as [$vId, $vBr]) {
+                self::recalculateVendorLedger($vId, $vBr);
+            }
+
+            foreach (array_unique(array_filter(array_map('intval', $affectedCustomerIds))) as $cId) {
+                self::recalculateCustomerLedger($cId);
+            }
+
             // Recalculate running balance for affected accounts
-            foreach (array_unique(array_filter($affectedAccountIds)) as $accId) {
-                AccountLedgerEntry::recalculateRunningBalance((int)$accId);
+            foreach (array_unique(array_filter(array_map('intval', $affectedAccountIds))) as $accId) {
+                AccountLedgerEntry::recalculateRunningBalance($accId);
             }
 
             // 3. Mark Voucher Status
             if ($isVoid) {
-                $voucher->status = 'voided';
+                $voucher->processed = 0;
+                $voucher->status    = 'voided';
                 $voucher->save();
             }
 
@@ -941,10 +1088,19 @@ class VoucherService
     public static function applyExpenseVoucher(ExpenseVoucher $voucher, array $data, $userId): bool
     {
         $totalAmount = (float)($data['total_amount'] ?? $voucher->total_amount);
-        $evid        = $voucher->evid;
+        $evid        = (string)$voucher->evid;
         $branchId    = (int)($data['branch_id'] ?? $voucher->branch_id ?? (auth()->user()->branch_id ?? 1));
         $entryDate   = $data['entry_date'] ?? $voucher->entry_date ?? now()->toDateString();
         $remarks     = $data['remarks'] ?? $voucher->remarks ?? '';
+
+        // Clear any existing ledger entries strictly belonging to this voucher (idempotent safety)
+        $affectedAccountIds = self::deleteVoucherLedgerEntries('expense', $evid, $voucher->id ?: null);
+
+        $affectedVendorRows = VendorLedger::where('reference_id', $evid)->get(['vendor_id', 'branch_id']);
+        VendorLedger::where('reference_id', $evid)->delete();
+
+        $affectedCustomerIds = CustomerLedger::where('reference_id', $evid)->pluck('customer_id')->toArray();
+        CustomerLedger::where('reference_id', $evid)->delete();
 
         // 1. EXPENSE ACCOUNTS POSTING (DEBIT - Expense rows increased)
         $rowAccountIds = is_array($data['row_account_id'] ?? null) 
@@ -1007,14 +1163,6 @@ class VoucherService
         }
         $partySummaryStr = implode(', ', $partySummaryList);
 
-        $rowEntryDesc = "Expense Voucher #{$evid}";
-        if ($partySummaryStr !== '') {
-            $rowEntryDesc .= " - {$partySummaryStr}";
-        }
-        if ($remarks) {
-            $rowEntryDesc .= " ({$remarks})";
-        }
-
         $rowDescriptions = is_array($data['row_description'] ?? null)
             ? $data['row_description']
             : (isset($voucher->row_description) ? self::safeDecodeArray($voucher->row_description) : []);
@@ -1070,13 +1218,13 @@ class VoucherService
                 $rowDebit,
                 $rowCredit,
                 $userId,
+                true,
                 true
             );
-            AccountLedgerEntry::recalculateRunningBalance((int)$accId);
+            $affectedAccountIds[] = (int)$accId;
         }
 
         // 2. PAYMENT SOURCE / PARTY SIDE POSTING (CREDIT - Funds decreased)
-
         foreach ($partyIds as $idx => $partyId) {
             if (!$partyId) continue;
             $partyType   = $partyTypes[$idx] ?? ($partyTypes[0] ?? 'vendor');
@@ -1112,7 +1260,7 @@ class VoucherService
                     'reference_id'     => $evid,
                 ]);
 
-                self::recalculateVendorLedger((int)$partyId, $branchId);
+                $affectedVendorRows->push((object)['vendor_id' => (int)$partyId, 'branch_id' => $branchId]);
             } elseif ($partyType === 'customer' || $partyType === 'walkin') {
                 $lastLedger = CustomerLedger::where('customer_id', $partyId)
                     ->orderBy('id', 'desc')
@@ -1134,10 +1282,10 @@ class VoucherService
                     'description'      => "Expense Voucher #{$evid}" . ($pDesc ? " - {$pDesc}" : "") . ($remarks ? " - {$remarks}" : ""),
                 ]);
 
-                self::recalculateCustomerLedger((int)$partyId);
+                $affectedCustomerIds[] = (int)$partyId;
             } else {
                 // GL Account (e.g. Cash in Hand / Bank Account)
-                $accountId = is_numeric($partyId) ? $partyId : $partyType;
+                $accountId = is_numeric($partyId) ? (int)$partyId : (int)$partyType;
                 $account   = Account::with('head')->find($accountId);
                 if ($account) {
                     $sourceDesc = "Expense Voucher #{$evid}";
@@ -1162,11 +1310,28 @@ class VoucherService
                         $sourceDesc,
                         $partyDebit,
                         $partyCredit,
-                        $userId
+                        $userId,
+                        true,
+                        true
                     );
-                    AccountLedgerEntry::recalculateRunningBalance((int)$account->id);
+                    $affectedAccountIds[] = (int)$account->id;
                 }
             }
+        }
+
+        $vendorPairs = [];
+        foreach ($affectedVendorRows as $vr) {
+            $key = ((int)$vr->vendor_id) . ':' . ((int)($vr->branch_id ?? 0));
+            $vendorPairs[$key] = [(int)$vr->vendor_id, (int)($vr->branch_id ?? 0)];
+        }
+        foreach ($vendorPairs as [$vId, $vBr]) {
+            self::recalculateVendorLedger($vId, $vBr);
+        }
+        foreach (array_unique(array_filter(array_map('intval', $affectedCustomerIds))) as $cId) {
+            self::recalculateCustomerLedger($cId);
+        }
+        foreach (array_unique(array_filter(array_map('intval', $affectedAccountIds))) as $accId) {
+            AccountLedgerEntry::recalculateRunningBalance($accId);
         }
 
         return true;
@@ -1177,10 +1342,14 @@ class VoucherService
      */
     public static function updateExpenseVoucher(ExpenseVoucher $voucher, array $data, $userId): bool
     {
+        self::$lastError = '';
         DB::beginTransaction();
         try {
             // 1. Revert old ledger effects
-            self::reverseExpenseVoucher($voucher, $userId, false);
+            if (!self::reverseExpenseVoucher($voucher, $userId, false)) {
+                DB::rollBack();
+                return false;
+            }
 
             // 2. Parse party arrays
             $partyTypes   = $data['party_type'] ?? (isset($data['vendor_type']) ? (is_array($data['vendor_type']) ? $data['vendor_type'] : [$data['vendor_type']]) : []);
@@ -1213,15 +1382,20 @@ class VoucherService
                 'amount'           => json_encode($data['amount'] ?? self::safeDecodeArray($voucher->amount)),
                 'total_amount'     => (float)($data['total_amount'] ?? $voucher->total_amount),
                 'status'           => 'active',
+                'processed'        => true,
             ]);
 
             // 4. Apply new ledger effects
-            self::applyExpenseVoucher($voucher, $data, $userId);
+            if (!self::applyExpenseVoucher($voucher, $data, $userId)) {
+                DB::rollBack();
+                return false;
+            }
 
             DB::commit();
             return true;
         } catch (\Exception $e) {
             DB::rollBack();
+            self::$lastError = $e->getMessage();
             Log::error("Expense Voucher Update Error: " . $e->getMessage());
             return false;
         }
@@ -1234,143 +1408,63 @@ class VoucherService
 
     /**
      * Reverse a Journal Voucher completely.
-     * Original: Debit side debited (payable reduced / asset increased), Credit side credited (receivable reduced).
-     * Reversal: Debit side credited (payable restored), Credit side debited (receivable restored).
+     * Cleanly deletes JV ledger rows and recalculates balances (zero noisy reversal rows).
      */
     public static function reverseJournalVoucher(JournalVoucher $voucher, $userId, bool $isVoid = true): bool
     {
         DB::beginTransaction();
         try {
-            $amount   = (float) $voucher->amount;
-            $jvid     = $voucher->jvid;
-            $date     = now()->toDateString();
-            $branchId = $voucher->branch_id ?? (auth()->check() ? auth()->user()->branch_id : 0);
+            $jvid     = (string)$voucher->jvid;
+            $branchId = (int)($voucher->branch_id ?? (auth()->check() ? auth()->user()->branch_id : 0));
 
-            // 1. REVERSE DEBIT SIDE (Original DEBITED -> Reversal CREDITS)
+            $affectedAccountIds = self::deleteVoucherLedgerEntries('manual', $jvid, $voucher->id ?: null);
+
+            $vlQuery = VendorLedger::where(function ($q) use ($jvid) {
+                $q->where('reference_id', $jvid)
+                  ->orWhere('description', 'like', "Journal Voucher #{$jvid}%");
+            });
+            $affectedVendorRows = (clone $vlQuery)->get(['vendor_id', 'branch_id']);
+            $vlQuery->delete();
+
+            $clQuery = CustomerLedger::where(function ($q) use ($jvid) {
+                $q->where('reference_id', $jvid)
+                  ->orWhere('description', 'like', "Journal Voucher #{$jvid}%");
+            });
+            $affectedCustomerIds = (clone $clQuery)->pluck('customer_id')->toArray();
+            $clQuery->delete();
+
             if ($voucher->debit_party_type === 'vendor') {
-                $lastLedger = VendorLedger::where('vendor_id', $voucher->debit_party_id)
-                    ->where('branch_id', $branchId)
-                    ->orderBy('id', 'desc')
-                    ->first();
-
-                $vendor          = Vendor::find($voucher->debit_party_id);
-                $previousBalance = $lastLedger ? (float)$lastLedger->closing_balance : (float)($vendor->opening_balance ?? 0);
-
-                VendorLedger::create([
-                    'vendor_id'        => $voucher->debit_party_id,
-                    'branch_id'        => $branchId,
-                    'admin_or_user_id' => $userId,
-                    'transaction_date' => $date,
-                    'description'      => "Reversal of Journal Voucher #{$jvid} — Debit Side",
-                    'opening_balance'  => $vendor->opening_balance ?? 0,
-                    'previous_balance' => $previousBalance,
-                    'debit_amount'     => 0,
-                    'credit_amount'    => $amount, // Credited back
-                    'closing_balance'  => $previousBalance + $amount,
-                    'transaction_type' => 'reversal',
-                    'reference_id'     => $jvid,
-                ]);
+                $affectedVendorRows->push((object)['vendor_id' => (int)$voucher->debit_party_id, 'branch_id' => $branchId]);
             } elseif ($voucher->debit_party_type === 'customer') {
-                $lastLedger = CustomerLedger::where('customer_id', $voucher->debit_party_id)
-                    ->orderBy('id', 'desc')
-                    ->first();
-
-                $customer        = Customer::find($voucher->debit_party_id);
-                $previousBalance = $lastLedger ? (float)$lastLedger->closing_balance : (float)($customer->opening_balance ?? 0);
-
-                CustomerLedger::create([
-                    'customer_id'      => $voucher->debit_party_id,
-                    'admin_or_user_id' => $userId,
-                    'previous_balance' => $previousBalance,
-                    'opening_balance'  => $customer->opening_balance ?? 0,
-                    'total_debit'      => 0,
-                    'total_credit'     => $amount, // Credited back
-                    'closing_balance'  => $previousBalance - $amount,
-                    'transaction_type' => 'reversal',
-                    'reference_id'     => $jvid,
-                    'description'      => "Reversal of Journal Voucher #{$jvid} — Debit Side",
-                ]);
+                $affectedCustomerIds[] = (int)$voucher->debit_party_id;
             } elseif ($voucher->debit_party_type === 'account' || is_numeric($voucher->debit_party_type)) {
-                $accId   = $voucher->debit_party_id;
-                $account = Account::find($accId);
-                if ($account) {
-                    self::postLedgerEntry(
-                        $account->id,
-                        'manual',
-                        $jvid,
-                        $voucher->id,
-                        $date,
-                        "Reversal of Journal Voucher #{$jvid} — Debit Side",
-                        0,
-                        $amount,
-                        $userId
-                    );
-                }
+                $affectedAccountIds[] = (int)$voucher->debit_party_id;
             }
 
-            // 2. REVERSE CREDIT SIDE (Original CREDITED -> Reversal DEBITS)
             if ($voucher->credit_party_type === 'customer') {
-                $lastLedger = CustomerLedger::where('customer_id', $voucher->credit_party_id)
-                    ->orderBy('id', 'desc')
-                    ->first();
-
-                $customer        = Customer::find($voucher->credit_party_id);
-                $previousBalance = $lastLedger ? (float)$lastLedger->closing_balance : (float)($customer->opening_balance ?? 0);
-
-                CustomerLedger::create([
-                    'customer_id'      => $voucher->credit_party_id,
-                    'admin_or_user_id' => $userId,
-                    'previous_balance' => $previousBalance,
-                    'opening_balance'  => $customer->opening_balance ?? 0,
-                    'total_debit'      => $amount, // Debited back (receivable restored)
-                    'total_credit'     => 0,
-                    'closing_balance'  => $previousBalance + $amount,
-                    'transaction_type' => 'reversal',
-                    'reference_id'     => $jvid,
-                    'description'      => "Reversal of Journal Voucher #{$jvid} — Credit Side",
-                ]);
+                $affectedCustomerIds[] = (int)$voucher->credit_party_id;
             } elseif ($voucher->credit_party_type === 'vendor') {
-                $lastLedger = VendorLedger::where('vendor_id', $voucher->credit_party_id)
-                    ->where('branch_id', $branchId)
-                    ->orderBy('id', 'desc')
-                    ->first();
-
-                $vendor          = Vendor::find($voucher->credit_party_id);
-                $previousBalance = $lastLedger ? (float)$lastLedger->closing_balance : (float)($vendor->opening_balance ?? 0);
-
-                VendorLedger::create([
-                    'vendor_id'        => $voucher->credit_party_id,
-                    'branch_id'        => $branchId,
-                    'admin_or_user_id' => $userId,
-                    'transaction_date' => $date,
-                    'description'      => "Reversal of Journal Voucher #{$jvid} — Credit Side",
-                    'opening_balance'  => $vendor->opening_balance ?? 0,
-                    'previous_balance' => $previousBalance,
-                    'debit_amount'     => $amount, // Debited back
-                    'credit_amount'    => 0,
-                    'closing_balance'  => $previousBalance - $amount,
-                    'transaction_type' => 'reversal',
-                    'reference_id'     => $jvid,
-                ]);
+                $affectedVendorRows->push((object)['vendor_id' => (int)$voucher->credit_party_id, 'branch_id' => $branchId]);
             } elseif ($voucher->credit_party_type === 'account' || is_numeric($voucher->credit_party_type)) {
-                $accId   = $voucher->credit_party_id;
-                $account = Account::find($accId);
-                if ($account) {
-                    self::postLedgerEntry(
-                        $account->id,
-                        'manual',
-                        $jvid,
-                        $voucher->id,
-                        $date,
-                        "Reversal of Journal Voucher #{$jvid} — Credit Side",
-                        $amount,
-                        0,
-                        $userId
-                    );
-                }
+                $affectedAccountIds[] = (int)$voucher->credit_party_id;
             }
 
-            // 3. Mark Status
+            $vendorPairs = [];
+            foreach ($affectedVendorRows as $vr) {
+                $key = ((int)$vr->vendor_id) . ':' . ((int)($vr->branch_id ?? 0));
+                $vendorPairs[$key] = [(int)$vr->vendor_id, (int)($vr->branch_id ?? 0)];
+            }
+            foreach ($vendorPairs as [$vId, $vBr]) {
+                self::recalculateVendorLedger($vId, $vBr);
+            }
+            foreach (array_unique(array_filter(array_map('intval', $affectedCustomerIds))) as $cId) {
+                self::recalculateCustomerLedger($cId);
+            }
+            foreach (array_unique(array_filter(array_map('intval', $affectedAccountIds))) as $accId) {
+                AccountLedgerEntry::recalculateRunningBalance($accId);
+            }
+
+            // Mark Status
             if ($isVoid) {
                 $voucher->status = 'voided';
                 $voucher->save();
@@ -1392,7 +1486,7 @@ class VoucherService
     public static function applyJournalVoucher(JournalVoucher $voucher, array $data, $userId): bool
     {
         $amount          = (float)($data['amount'] ?? $voucher->amount);
-        $jvid            = $voucher->jvid;
+        $jvid            = (string)$voucher->jvid;
         $voucherDate     = $data['voucher_date'] ?? $voucher->voucher_date ?? now()->toDateString();
         $branchId        = (int)($data['branch_id'] ?? $voucher->branch_id ?? 0);
         $remarks         = $data['remarks'] ?? $voucher->remarks ?? '';
@@ -1400,6 +1494,22 @@ class VoucherService
         $debitPartyId    = $data['debit_party_id'] ?? $voucher->debit_party_id;
         $creditPartyType = $data['credit_party_type'] ?? $voucher->credit_party_type;
         $creditPartyId   = $data['credit_party_id'] ?? $voucher->credit_party_id;
+
+        $affectedAccountIds = self::deleteVoucherLedgerEntries('manual', $jvid, $voucher->id ?: null);
+
+        $vlQuery = VendorLedger::where(function ($q) use ($jvid) {
+            $q->where('reference_id', $jvid)
+              ->orWhere('description', 'like', "Journal Voucher #{$jvid}%");
+        });
+        $affectedVendorRows = (clone $vlQuery)->get(['vendor_id', 'branch_id']);
+        $vlQuery->delete();
+
+        $clQuery = CustomerLedger::where(function ($q) use ($jvid) {
+            $q->where('reference_id', $jvid)
+              ->orWhere('description', 'like', "Journal Voucher #{$jvid}%");
+        });
+        $affectedCustomerIds = (clone $clQuery)->pluck('customer_id')->toArray();
+        $clQuery->delete();
 
         // 1. DEBIT SIDE POSTING
         if ($debitPartyType === 'vendor') {
@@ -1425,6 +1535,7 @@ class VoucherService
                 'transaction_type' => 'journal',
                 'reference_id'     => $jvid,
             ]);
+            $affectedVendorRows->push((object)['vendor_id' => (int)$debitPartyId, 'branch_id' => $branchId]);
         } elseif ($debitPartyType === 'customer') {
             $lastLedger = CustomerLedger::where('customer_id', $debitPartyId)
                 ->orderBy('id', 'desc')
@@ -1445,6 +1556,7 @@ class VoucherService
                 'reference_id'     => $jvid,
                 'description'      => "Journal Voucher #{$jvid} — Debit" . ($remarks ? " - {$remarks}" : ""),
             ]);
+            $affectedCustomerIds[] = (int)$debitPartyId;
         } elseif ($debitPartyType === 'account' || is_numeric($debitPartyType)) {
             $accId   = $debitPartyId;
             $account = Account::find($accId);
@@ -1458,8 +1570,11 @@ class VoucherService
                     "Journal Voucher #{$jvid} — Debit: " . ($remarks ?: 'N/A'),
                     $amount,
                     0,
-                    $userId
+                    $userId,
+                    true,
+                    true
                 );
+                $affectedAccountIds[] = (int)$account->id;
             }
         }
 
@@ -1484,6 +1599,7 @@ class VoucherService
                 'reference_id'     => $jvid,
                 'description'      => "Journal Voucher #{$jvid} — Credit" . ($remarks ? " - {$remarks}" : ""),
             ]);
+            $affectedCustomerIds[] = (int)$creditPartyId;
         } elseif ($creditPartyType === 'vendor') {
             $lastLedger = VendorLedger::where('vendor_id', $creditPartyId)
                 ->where('branch_id', $branchId)
@@ -1507,6 +1623,7 @@ class VoucherService
                 'transaction_type' => 'journal',
                 'reference_id'     => $jvid,
             ]);
+            $affectedVendorRows->push((object)['vendor_id' => (int)$creditPartyId, 'branch_id' => $branchId]);
         } elseif ($creditPartyType === 'account' || is_numeric($creditPartyType)) {
             $accId   = $creditPartyId;
             $account = Account::find($accId);
@@ -1520,9 +1637,27 @@ class VoucherService
                     "Journal Voucher #{$jvid} — Credit: " . ($remarks ?: 'N/A'),
                     0,
                     $amount,
-                    $userId
+                    $userId,
+                    true,
+                    true
                 );
+                $affectedAccountIds[] = (int)$account->id;
             }
+        }
+
+        $vendorPairs = [];
+        foreach ($affectedVendorRows as $vr) {
+            $key = ((int)$vr->vendor_id) . ':' . ((int)($vr->branch_id ?? 0));
+            $vendorPairs[$key] = [(int)$vr->vendor_id, (int)($vr->branch_id ?? 0)];
+        }
+        foreach ($vendorPairs as [$vId, $vBr]) {
+            self::recalculateVendorLedger($vId, $vBr);
+        }
+        foreach (array_unique(array_filter(array_map('intval', $affectedCustomerIds))) as $cId) {
+            self::recalculateCustomerLedger($cId);
+        }
+        foreach (array_unique(array_filter(array_map('intval', $affectedAccountIds))) as $accId) {
+            AccountLedgerEntry::recalculateRunningBalance($accId);
         }
 
         return true;
@@ -1546,7 +1681,8 @@ class VoucherService
         float  $debit,
         float  $credit,
         $userId = null,
-        bool   $allowMultiple = false
+        bool   $allowMultiple = false,
+        bool   $forceInsert = false
     ): void {
         $account = Account::find($accountId);
         if (!$account) return;
@@ -1593,11 +1729,26 @@ class VoucherService
         $validVoucherTypes = ['opening_balance', 'receipt', 'payment', 'expense', 'manual'];
         $cleanVoucherType = in_array($voucherType, $validVoucherTypes) ? $voucherType : 'manual';
 
-        // ✅ IDEMPOTENCY CHECK: If entry for this voucher already exists on this account, update it!
-        if ($voucherId) {
+        // ✅ SAFE IDEMPOTENCY CHECK: Always scope by voucher_no when provided to prevent cross-table ID collisions (e.g. RET-11 vs PVID-011)
+        if (!$forceInsert && ($voucherId || !empty($voucherNo))) {
             $query = AccountLedgerEntry::where('account_id', $accountId)
-                ->where('voucher_type', $cleanVoucherType)
-                ->where('voucher_id', $voucherId);
+                ->where('voucher_type', $cleanVoucherType);
+
+            if (!empty($voucherNo)) {
+                $query->where(function ($q) use ($voucherNo, $voucherId) {
+                    $q->where('voucher_no', $voucherNo);
+                    if ($voucherId) {
+                        $q->orWhere(function ($q2) use ($voucherId) {
+                            $q2->where('voucher_id', $voucherId)
+                               ->where(function ($q3) {
+                                   $q3->whereNull('voucher_no')->orWhere('voucher_no', '');
+                               });
+                        });
+                    }
+                });
+            } else {
+                $query->where('voucher_id', $voucherId);
+            }
 
             if ($allowMultiple && !empty($description)) {
                 $query->where('description', $description);
@@ -1608,6 +1759,7 @@ class VoucherService
             if ($existing) {
                 $existing->update([
                     'voucher_no'       => $voucherNo,
+                    'voucher_id'       => $voucherId ?? $existing->voucher_id,
                     'transaction_date' => $date,
                     'description'      => $description ?? ucfirst($cleanVoucherType) . ' Voucher #' . $voucherNo,
                     'debit'            => $debit,
@@ -1779,18 +1931,27 @@ class VoucherService
         if (!$vendor) return;
 
         $query = VendorLedger::where('vendor_id', $vendorId)
+            ->orderByRaw("CASE WHEN transaction_type IS NULL AND reference_id IS NULL THEN 0 ELSE 1 END ASC")
             ->orderByRaw("COALESCE(transaction_date, DATE(created_at), '1970-01-01') ASC")
             ->orderBy('id', 'asc');
         if ($branchId > 0) {
             $query->where('branch_id', $branchId);
         }
         $entries = $query->get();
-        $running = (float)($vendor->opening_balance ?? 0);
+
+        // If VendorController already inserted an explicit opening row (transaction_type IS NULL and reference_id IS NULL),
+        // starting $running at $vendor->opening_balance would double-count it.
+        $hasOpeningRow = $entries->contains(function ($e) {
+            return empty($e->transaction_type) && empty($e->reference_id);
+        });
+        $includeOpening = !$hasOpeningRow && ($branchId <= 0 || (int)($vendor->branch_id ?? 0) === $branchId);
+        $running = $includeOpening ? (float)($vendor->opening_balance ?? 0) : 0.0;
 
         foreach ($entries as $entry) {
             $entry->previous_balance = $running;
             $running = $running - (float)$entry->debit_amount + (float)$entry->credit_amount;
             $entry->closing_balance = $running;
+            $entry->running_balance = $running;
             $entry->save();
         }
     }

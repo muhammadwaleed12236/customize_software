@@ -539,28 +539,22 @@ document.getElementById('warehouseForm').addEventListener('submit', async functi
         }
     });
 
-    if (shortageItems.length > 0 && document.getElementById('forceSaleField').value !== '1') {
+    if (shortageItems.length > 0) {
         const listHtml = shortageItems.map(p =>
             `<li><strong>${p.name}</strong>: Available <strong>${p.availableQty}</strong>, You want to deliver <strong>${p.deliveryQty}</strong></li>`
         ).join('');
 
-        const result = await Swal.fire({
-            icon: 'warning',
-            title: 'Stock Limit Exceeded',
-            html: `<p>The following items have insufficient stock:</p><ul style="text-align:left">${listHtml}</ul><p>Do you want to proceed and let stock go <strong style="color:red">negative</strong>?</p>`,
-            showCancelButton: true,
-            confirmButtonColor: '#d33',
-            cancelButtonColor: '#3085d6',
-            confirmButtonText: 'Yes, Proceed',
-            cancelButtonText: 'No, Cancel',
+        await Swal.fire({
+            icon: 'error',
+            title: 'Insufficient Stock',
+            html: `<p>The following items do not have enough stock at the selected location:</p><ul style="text-align:left">${listHtml}</ul><p>Please adjust delivery quantities to match available stock.</p>`,
+            confirmButtonColor: '#3085d6',
+            confirmButtonText: 'OK',
         });
 
-        if (!result.isConfirmed) {
-            return; // User cancelled
-        }
-        // Mark as force sale
-        document.getElementById('forceSaleField').value = '1';
+        return; // Hard stop: negative stock is not allowed
     }
+    document.getElementById('forceSaleField').value = '0';
     // ── END STOCK SHORTAGE CHECK ────────────────────────────────────────────
 
     loading.style.display = 'flex';

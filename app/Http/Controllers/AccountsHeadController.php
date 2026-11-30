@@ -655,6 +655,71 @@ class AccountsHeadController extends Controller
             \App\Models\AccountLedgerEntry::recalculateRunningBalance($accountId);
         }
 
+        // ✅ 0b. Clean up stale ledger entries belonging to voided vouchers on this account
+        $voidedCleaned = 0;
+        $voidedPvNos = \App\Models\AccountLedgerEntry::where('account_id', $accountId)
+            ->where('voucher_type', 'payment')
+            ->where('voucher_no', 'like', 'PVID-%')
+            ->pluck('voucher_no')
+            ->unique()
+            ->filter()
+            ->toArray();
+        if (!empty($voidedPvNos)) {
+            $actuallyVoided = \App\Models\PaymentVoucher::whereIn('pvid', $voidedPvNos)
+                ->where('status', 'voided')
+                ->pluck('pvid')
+                ->toArray();
+            if (!empty($actuallyVoided)) {
+                $voidedCleaned += \App\Models\AccountLedgerEntry::where('account_id', $accountId)
+                    ->where('voucher_type', 'payment')
+                    ->whereIn('voucher_no', $actuallyVoided)
+                    ->delete();
+            }
+        }
+        $voidedRvNos = \App\Models\AccountLedgerEntry::where('account_id', $accountId)
+            ->where('voucher_type', 'receipt')
+            ->where(function ($q) {
+                $q->where('voucher_no', 'like', 'RVID-%')->orWhere('voucher_no', 'like', 'rvid%');
+            })
+            ->pluck('voucher_no')
+            ->unique()
+            ->filter()
+            ->toArray();
+        if (!empty($voidedRvNos)) {
+            $actuallyVoidedRv = \App\Models\ReceiptsVoucher::whereIn('rvid', $voidedRvNos)
+                ->where('status', 'voided')
+                ->pluck('rvid')
+                ->toArray();
+            if (!empty($actuallyVoidedRv)) {
+                $voidedCleaned += \App\Models\AccountLedgerEntry::where('account_id', $accountId)
+                    ->where('voucher_type', 'receipt')
+                    ->whereIn('voucher_no', $actuallyVoidedRv)
+                    ->delete();
+            }
+        }
+        $voidedEvNos = \App\Models\AccountLedgerEntry::where('account_id', $accountId)
+            ->where('voucher_type', 'expense')
+            ->where('voucher_no', 'like', 'EVID-%')
+            ->pluck('voucher_no')
+            ->unique()
+            ->filter()
+            ->toArray();
+        if (!empty($voidedEvNos)) {
+            $actuallyVoidedEv = \App\Models\ExpenseVoucher::whereIn('evid', $voidedEvNos)
+                ->where('status', 'voided')
+                ->pluck('evid')
+                ->toArray();
+            if (!empty($actuallyVoidedEv)) {
+                $voidedCleaned += \App\Models\AccountLedgerEntry::where('account_id', $accountId)
+                    ->where('voucher_type', 'expense')
+                    ->whereIn('voucher_no', $actuallyVoidedEv)
+                    ->delete();
+            }
+        }
+        if ($voidedCleaned > 0) {
+            \App\Models\AccountLedgerEntry::recalculateRunningBalance($accountId);
+        }
+
         // Helper to extract account-specific amount from voucher fields (Bank / Cash side)
         $getAccountAmount = function($rowAccountsRaw, $amountsRaw, $totalAmountRaw, $targetAccId) {
             $accIds = is_array($rowAccountsRaw) ? $rowAccountsRaw : json_decode($rowAccountsRaw, true);
@@ -757,29 +822,34 @@ class AccountsHeadController extends Controller
             $rvDate = $rv->receipt_date ?: ($rv->entry_date ?: ($rv->created_at ? $rv->created_at->toDateString() : now()->toDateString()));
             $rvDate = is_string($rvDate) ? explode(' ', $rvDate)[0] : now()->toDateString();
 
+            $matchReceiptVoucher = function ($q) use ($rv) {
+                $conditions = [];
+                if (!empty($rv->rvid)) {
+                    $conditions[] = $rv->rvid;
+                }
+                // Only match reference_no as voucher_no for SALE_RECEIPT vouchers (never for user reference strings like "UBL" or "V # 1576")
+                if (strtoupper((string)$rv->type) === 'SALE_RECEIPT') {
+                    $cleanRefs = \App\Services\VoucherService::safeDecodeArray($rv->reference_no);
+                    foreach ($cleanRefs as $ref) {
+                        $refStr = trim((string)$ref);
+                        if (!empty($refStr) && !in_array($refStr, ['[""]', '""', 'null', '[null]'])) {
+                            $conditions[] = $refStr;
+                        }
+                    }
+                }
+                $conditions = array_values(array_unique($conditions));
+                if (!empty($conditions)) {
+                    $q->whereIn('voucher_no', $conditions);
+                } else {
+                    $q->where('voucher_id', $rv->id);
+                }
+            };
+
             $rowAmt = $getAccountAmount($rv->row_account_id, $rv->amount, $rv->total_amount, $accountId);
             if ($rowAmt > 0) {
                 $rowEntries = \App\Models\AccountLedgerEntry::where('account_id', $accountId)
                     ->where('voucher_type', 'receipt')
-                    ->where(function($q) use ($rv) {
-                        $conditions = [];
-                        if (!empty($rv->rvid)) {
-                            $conditions[] = $rv->rvid;
-                        }
-                        $cleanRefs = \App\Services\VoucherService::safeDecodeArray($rv->reference_no);
-                        foreach ($cleanRefs as $ref) {
-                            $refStr = trim((string)$ref);
-                            if (!empty($refStr) && !in_array($refStr, ['[""]', '""', 'null', '[null]'])) {
-                                $conditions[] = $refStr;
-                            }
-                        }
-                        $conditions = array_unique($conditions);
-                        if (!empty($conditions)) {
-                            $q->whereIn('voucher_no', $conditions);
-                        } else {
-                            $q->where('voucher_id', $rv->id);
-                        }
-                    })
+                    ->where($matchReceiptVoucher)
                     ->where('debit', '>', 0)
                     ->get();
 
@@ -805,25 +875,7 @@ class AccountsHeadController extends Controller
             if ($partyAmt > 0) {
                 $partyEntries = \App\Models\AccountLedgerEntry::where('account_id', $accountId)
                     ->where('voucher_type', 'receipt')
-                    ->where(function($q) use ($rv) {
-                        $conditions = [];
-                        if (!empty($rv->rvid)) {
-                            $conditions[] = $rv->rvid;
-                        }
-                        $cleanRefs = \App\Services\VoucherService::safeDecodeArray($rv->reference_no);
-                        foreach ($cleanRefs as $ref) {
-                            $refStr = trim((string)$ref);
-                            if (!empty($refStr) && !in_array($refStr, ['[""]', '""', 'null', '[null]'])) {
-                                $conditions[] = $refStr;
-                            }
-                        }
-                        $conditions = array_unique($conditions);
-                        if (!empty($conditions)) {
-                            $q->whereIn('voucher_no', $conditions);
-                        } else {
-                            $q->where('voucher_id', $rv->id);
-                        }
-                    })
+                    ->where($matchReceiptVoucher)
                     ->where('credit', '>', 0)
                     ->get();
 
@@ -905,29 +957,23 @@ class AccountsHeadController extends Controller
             $pvDate = $pv->receipt_date ?: ($pv->entry_date ?: ($pv->created_at ? $pv->created_at->toDateString() : now()->toDateString()));
             $pvDate = is_string($pvDate) ? explode(' ', $pvDate)[0] : now()->toDateString();
 
+            $matchPaymentVoucher = function ($q) use ($pv) {
+                if (!empty($pv->pvid)) {
+                    $q->where('voucher_no', $pv->pvid);
+                } else {
+                    $q->where('voucher_id', $pv->id)
+                      ->where(function ($q2) {
+                          $q2->where('voucher_no', 'like', 'PVID-%')
+                             ->orWhereNull('voucher_no');
+                      });
+                }
+            };
+
             $rowAmt = $getAccountAmount($pv->row_account_id, $pv->amount, $pv->total_amount, $accountId);
             if ($rowAmt > 0) {
                 $rowEntries = \App\Models\AccountLedgerEntry::where('account_id', $accountId)
                     ->where('voucher_type', 'payment')
-                    ->where(function($q) use ($pv) {
-                        $conditions = [];
-                        if (!empty($pv->pvid)) {
-                            $conditions[] = $pv->pvid;
-                        }
-                        $cleanRefs = \App\Services\VoucherService::safeDecodeArray($pv->reference_no);
-                        foreach ($cleanRefs as $ref) {
-                            $refStr = trim((string)$ref);
-                            if (!empty($refStr) && !in_array($refStr, ['[""]', '""', 'null', '[null]'])) {
-                                $conditions[] = $refStr;
-                            }
-                        }
-                        $conditions = array_unique($conditions);
-                        if (!empty($conditions)) {
-                            $q->whereIn('voucher_no', $conditions);
-                        } else {
-                            $q->where('voucher_id', $pv->id);
-                        }
-                    })
+                    ->where($matchPaymentVoucher)
                     ->where('credit', '>', 0)
                     ->get();
 
@@ -953,25 +999,7 @@ class AccountsHeadController extends Controller
             if ($partyAmt > 0) {
                 $partyEntries = \App\Models\AccountLedgerEntry::where('account_id', $accountId)
                     ->where('voucher_type', 'payment')
-                    ->where(function($q) use ($pv) {
-                        $conditions = [];
-                        if (!empty($pv->pvid)) {
-                            $conditions[] = $pv->pvid;
-                        }
-                        $cleanRefs = \App\Services\VoucherService::safeDecodeArray($pv->reference_no);
-                        foreach ($cleanRefs as $ref) {
-                            $refStr = trim((string)$ref);
-                            if (!empty($refStr) && !in_array($refStr, ['[""]', '""', 'null', '[null]'])) {
-                                $conditions[] = $refStr;
-                            }
-                        }
-                        $conditions = array_unique($conditions);
-                        if (!empty($conditions)) {
-                            $q->whereIn('voucher_no', $conditions);
-                        } else {
-                            $q->where('voucher_id', $pv->id);
-                        }
-                    })
+                    ->where($matchPaymentVoucher)
                     ->where('debit', '>', 0)
                     ->get();
 
@@ -1097,7 +1125,7 @@ class AccountsHeadController extends Controller
             }
         }
 
-        // 4. Gather all active sale returns with cash refunds for this cash account
+        // 4. Gather all active sale returns with cash refunds for this cash account (including direct sale returns)
         $unrecordedSaleReturns = [];
         $headName = strtolower($account->head?->name ?? '');
         $isCashAccount = (int)($account->head_id ?? 0) === 1 || str_contains($headName, 'cash') || str_contains(strtolower($account->title ?? ''), 'cash in hand');
@@ -1105,8 +1133,11 @@ class AccountsHeadController extends Controller
         if ($isCashAccount) {
             $branchId = (int) ($account->branch_id ?? 0);
             $saleReturns = DB::table('sales_returns')
-                ->join('sales', 'sales_returns.sale_id', '=', 'sales.id')
-                ->where('sales.branch_id', $branchId)
+                ->leftJoin('sales', 'sales_returns.sale_id', '=', 'sales.id')
+                ->where(function ($q) use ($branchId) {
+                    $q->where('sales.branch_id', $branchId)
+                      ->orWhere('sales_returns.branch_id', $branchId);
+                })
                 ->where(function($q) {
                     $q->where('sales_returns.cash', '>', 0)
                       ->orWhere(function($sq) {
@@ -1117,11 +1148,21 @@ class AccountsHeadController extends Controller
                 ->get();
 
             foreach ($saleReturns as $sr) {
-                $refNo = $sr->reference ?? ('RET-' . $sr->id);
+                $defaultPrefix = !empty($sr->is_direct) ? 'DSR-' : 'RET-';
+                $refNo = $sr->reference ?: ($defaultPrefix . $sr->id);
                 $alreadyRecorded = \App\Models\AccountLedgerEntry::where('account_id', $accountId)
+                    ->where('voucher_type', 'payment')
                     ->where(function($q) use ($sr, $refNo) {
                         $q->where('voucher_no', $refNo)
-                          ->orWhere('voucher_no', 'RET-' . $sr->id);
+                          ->orWhere('voucher_no', 'RET-' . $sr->id)
+                          ->orWhere('voucher_no', 'DSR-' . $sr->id)
+                          ->orWhere(function ($q2) use ($sr) {
+                              $q2->where('voucher_id', $sr->id)
+                                 ->where(function ($q3) {
+                                     $q3->where('voucher_no', 'like', 'RET-%')
+                                        ->orWhere('voucher_no', 'like', 'DSR-%');
+                                 });
+                          });
                     })
                     ->exists();
 
@@ -1188,11 +1229,15 @@ class AccountsHeadController extends Controller
                 $credit = 0;
             }
 
+            $rvVoucherNo = (strtoupper((string)$rv->type) === 'SALE_RECEIPT' && !empty($rv->reference_no))
+                ? $rv->reference_no
+                : $rv->rvid;
+
             \App\Models\AccountLedgerEntry::create([
                 'account_id'        => $accountId,
                 'branch_id'         => $rv->branch_id ?? ($account->branch_id ?? 0),
                 'voucher_type'      => 'receipt',
-                'voucher_no'        => $rv->reference_no ?: $rv->rvid,
+                'voucher_no'        => $rvVoucherNo,
                 'voucher_id'        => $rv->id,
                 'entry_no'          => \App\Models\AccountLedgerEntry::generateEntryNo($accountId, 'receipt'),
                 'transaction_date'  => $date,
@@ -1227,7 +1272,7 @@ class AccountsHeadController extends Controller
                 'account_id'        => $accountId,
                 'branch_id'         => $pv->branch_id ?? ($account->branch_id ?? 0),
                 'voucher_type'      => 'payment',
-                'voucher_no'        => $pv->pvid ?: $pv->reference_no,
+                'voucher_no'        => $pv->pvid ?: ('PVID-' . $pv->id),
                 'voucher_id'        => $pv->id,
                 'entry_no'          => \App\Models\AccountLedgerEntry::generateEntryNo($accountId, 'payment'),
                 'transaction_date'  => $date,
@@ -1300,7 +1345,8 @@ class AccountsHeadController extends Controller
             $sr   = $item['sr'];
             $amt  = $item['amount'];
             $date = $sr->created_at ? date('Y-m-d', strtotime($sr->created_at)) : now()->toDateString();
-            $refNo = $sr->reference ?? ('RET-' . $sr->id);
+            $defaultPrefix = !empty($sr->is_direct) ? 'DSR-' : 'RET-';
+            $refNo = $sr->reference ?: ($defaultPrefix . $sr->id);
             $desc = 'Sale Return Cash Refund — ' . $refNo . ($sr->s_invoice_no ? ' — Invoice #' . $sr->s_invoice_no : '');
 
             \App\Models\AccountLedgerEntry::create([

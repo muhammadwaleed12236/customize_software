@@ -556,60 +556,59 @@ $(document).ready(function () {
         recalcSummary();
 
         // ============================================================
-        //  STOCK CHECK: Warn when qty exceeds available stock
+        //  STOCK CHECK: Strictly block when qty exceeds available stock
         // ============================================================
         $(document).on('change blur', '.quantity', function() {
-            const $input   = $(this);
-            const enteredQty   = parseInt($input.val()) || 0;
-            const available    = parseInt($input.attr('data-available-stock') || 0);
-            const productName  = $input.attr('data-product-name') || 'this product';
+            const $input      = $(this);
+            const enteredQty  = parseInt($input.val()) || 0;
+            const available   = parseInt($input.attr('data-available-stock') || 0);
+            const productName = $input.attr('data-product-name') || 'this product';
 
-            if (enteredQty > available) {
+            $input.removeAttr('data-force');
+            if (enteredQty > available || (enteredQty > 0 && available <= 0)) {
                 Swal.fire({
-                    icon: 'warning',
+                    icon: 'error',
                     title: 'Insufficient Stock!',
                     html: `<strong>${productName}</strong><br>
                            Available stock: <strong>${available}</strong><br>
                            You entered: <strong>${enteredQty}</strong><br><br>
-                           Do you want to proceed and sell in <span style="color:red">negative stock</span>?`,
-                    showCancelButton: true,
-                    confirmButtonColor: '#d33',
-                    cancelButtonColor: '#3085d6',
-                    confirmButtonText: 'Yes, Proceed',
-                    cancelButtonText: 'No, Fix Qty',
-                }).then((result) => {
-                    if (result.isConfirmed) {
-                        // Mark this row as force-allowed
-                        $input.attr('data-force', '1');
-                    } else {
-                        // Reset qty to available stock
-                        $input.val(available > 0 ? available : 1);
-                        $input.removeAttr('data-force');
-                        recalcRow($input.closest('tr'));
-                        recalcSummary();
-                    }
+                           <span style="color:#dc2626">Sale cannot exceed available stock. Negative stock is disabled.</span>`,
+                    confirmButtonColor: '#3085d6',
+                    confirmButtonText: 'OK',
+                }).then(() => {
+                    $input.val(available > 0 ? available : 0);
+                    recalcRow($input.closest('tr'));
+                    recalcSummary();
                 });
-            } else {
-                $input.removeAttr('data-force');
             }
         });
 
         // ============================================================
-        //  SALE BUTTON: Final stock check before submitting
+        //  SALE BUTTON: Strictly block submit on insufficient stock
         // ============================================================
         $('#saleSubmitBtn').on('click', function() {
             const $form = $(this).closest('form');
             let problems = [];
+            const demandedByProduct = {};
 
             $('#purchaseItems tr').each(function() {
                 const $row       = $(this);
+                const pId        = $row.find('.product_id').val();
                 const qty        = parseInt($row.find('.quantity').val()) || 0;
                 const available  = parseInt($row.find('.quantity').attr('data-available-stock') || 0);
-                const forced     = $row.find('.quantity').attr('data-force') === '1';
-                const name       = $row.find('.quantity').attr('data-product-name') || '';
+                const name       = $row.find('.quantity').attr('data-product-name') || $row.find('.productSearch').val() || '';
 
-                if (qty > 0 && qty > available && !forced && name) {
-                    problems.push({ name, qty, available });
+                if (qty > 0 && pId) {
+                    if (!demandedByProduct[pId]) {
+                        demandedByProduct[pId] = { name: name || ('Product #' + pId), qty: 0, available: available };
+                    }
+                    demandedByProduct[pId].qty += qty;
+                }
+            });
+
+            Object.values(demandedByProduct).forEach(function(item) {
+                if (item.qty > item.available || item.available <= 0) {
+                    problems.push(item);
                 }
             });
 
@@ -619,24 +618,17 @@ $(document).ready(function () {
                 ).join('');
 
                 Swal.fire({
-                    icon: 'warning',
-                    title: 'Stock Shortage Detected!',
-                    html: `<p>The following items have insufficient stock:</p><ul style="text-align:left">${listHtml}</ul><p>Do you want to proceed with <span style="color:red">negative stock</span>?</p>`,
-                    showCancelButton: true,
-                    confirmButtonColor: '#d33',
-                    cancelButtonColor: '#3085d6',
-                    confirmButtonText: 'Yes, Force Sale',
-                    cancelButtonText: 'No, Cancel',
-                }).then((result) => {
-                    if (result.isConfirmed) {
-                        $('#forceSaleInput').val('1');
-                        $form.submit();
-                    }
+                    icon: 'error',
+                    title: 'Insufficient Stock!',
+                    html: `<p>Cannot complete sale because the following item(s) do not have enough stock:</p><ul style="text-align:left">${listHtml}</ul>`,
+                    confirmButtonColor: '#3085d6',
+                    confirmButtonText: 'Fix Quantities',
                 });
-            } else {
-                $('#forceSaleInput').val('0');
-                $form.submit();
+                return;
             }
+
+            $('#forceSaleInput').val('0');
+            $form.submit();
         });
 
         // Select2 Color Init on focus

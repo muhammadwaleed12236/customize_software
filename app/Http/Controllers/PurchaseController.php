@@ -719,51 +719,11 @@ class PurchaseController extends Controller
             // Step 2: If paying now, create payment transactions
             if ($paymentType === 'pay_now' && !empty($paymentAccountIds) && $paidAmount > 0) {
                 // ===== PAY NOW: Create Payment Voucher & Update Accounts =====
-                
-                $rowAccountHeads = [];
                 $pvid = \App\Models\PaymentVoucher::generateInvoiceNo(); // PVID-001, PVID-002, etc.
-
-                // 2a. Loop through multiple source accounts (Bank/Cash)
-                foreach ($paymentAccountIds as $index => $accId) {
-                    $amt = $paymentAmounts[$index];
+                $rowAccountHeads = [];
+                foreach ($paymentAccountIds as $accId) {
                     $sourceAccount = \App\Models\Account::find($accId);
-                    if ($sourceAccount) {
-                        $rowAccountHeads[] = $sourceAccount->head_id ?? 1;
-
-                        $purchaseDate = $purchase->purchase_date ? \Carbon\Carbon::parse($purchase->purchase_date)->toDateString() : now()->toDateString();
-
-                        // ✅ NEW: Post to Account Ledger (Account-side detail)
-                        $this->postLedgerEntry(
-                            $accId, 
-                            'payment', 
-                            $pvid, 
-                            null, 
-                            $purchaseDate, 
-                            'Payment for Purchase Invoice: ' . $purchase->invoice_no, 
-                            0, 
-                            $amt
-                        );
-
-                        // ✅ NEW: Detailed Vendor Ledger entry for THIS payment account (SKIP if No Vendor)
-                        if ($vendorId) {
-                            VendorLedger::create([
-                                'vendor_id'        => $vendorId,
-                                'branch_id'        => $branchId,
-                                'admin_or_user_id' => auth()->id(),
-                                'transaction_type' => 'payment',
-                                'reference_id'     => $purchase->id,
-                                'transaction_date' => $purchaseDate,
-                                'description'      => "Payment for Purchase #{$purchase->invoice_no} (via {$sourceAccount->title})",
-                                'opening_balance'  => $latestVendorBalance,
-                                'previous_balance' => $latestVendorBalance,
-                                'debit_amount'     => $amt,
-                                'closing_balance'  => $latestVendorBalance - $amt,
-                            ]);
-
-                            // Update local balance for next account in loop
-                            $latestVendorBalance -= $amt;
-                        }
-                    }
+                    $rowAccountHeads[] = $sourceAccount?->head_id ?? 1;
                 }
 
                 // Determine voucher branch: prefer paying account's branch, fallback to purchase branch, fallback to auth branch
@@ -778,11 +738,12 @@ class PurchaseController extends Controller
                     $voucherBranchId = (int)Auth::user()->branch_id;
                 }
 
-                // 2b. Create Payment Voucher record (for audit trail & reporting)
                 $discountsArray = array_fill(0, count($paymentAccountIds), 0);
+                $purchaseDate = $purchase->purchase_date ? \Carbon\Carbon::parse($purchase->purchase_date)->toDateString() : now()->toDateString();
                 $purchaseDateYmd = $purchase->purchase_date ? \Carbon\Carbon::parse($purchase->purchase_date)->format('Y-m-d') : now()->format('Y-m-d');
-                
-                \App\Models\PaymentVoucher::create([
+
+                // Create Payment Voucher FIRST so we always have $pv->id for AccountLedgerEntry.voucher_id
+                $pv = \App\Models\PaymentVoucher::create([
                     'pvid'                => $pvid,
                     'branch_id'           => $voucherBranchId ?? 1,
                     'receipt_date'        => $purchaseDateYmd,
@@ -791,14 +752,56 @@ class PurchaseController extends Controller
                     'party_id'            => $validated['vendor_id'] ?? null,
                     'tel'                 => $request->tel ?? null,
                     'remarks'             => 'Payment for Purchase Invoice: ' . $purchase->invoice_no,
-                    'narration_id'        => json_encode(['1']), // Default narration
+                    'narration_id'        => json_encode(['1']),
                     'reference_no'        => json_encode([$purchase->invoice_no]),
                     'row_account_head'    => json_encode($rowAccountHeads),
                     'row_account_id'      => json_encode($paymentAccountIds),
                     'discount_value'      => json_encode($discountsArray),
                     'amount'              => json_encode($paymentAmounts),
                     'total_amount'        => $paidAmount,
+                    'status'              => 'active',
+                    'processed'           => true,
                 ]);
+
+                // Loop through multiple source accounts (Bank/Cash)
+                foreach ($paymentAccountIds as $index => $accId) {
+                    $amt = $paymentAmounts[$index];
+                    $sourceAccount = \App\Models\Account::find($accId);
+                    if ($sourceAccount) {
+                        \App\Services\VoucherService::postLedgerEntry(
+                            (int)$accId,
+                            'payment',
+                            $pvid,
+                            $pv->id,
+                            $purchaseDate,
+                            'Payment for Purchase Invoice: ' . $purchase->invoice_no,
+                            0,
+                            (float)$amt,
+                            auth()->id(),
+                            true,
+                            true
+                        );
+
+                        // Detailed Vendor Ledger entry for THIS payment account (SKIP if No Vendor)
+                        if ($vendorId) {
+                            VendorLedger::create([
+                                'vendor_id'        => $vendorId,
+                                'branch_id'        => $branchId,
+                                'admin_or_user_id' => auth()->id(),
+                                'transaction_type' => 'payment',
+                                'reference_id'     => $purchase->id,
+                                'transaction_date' => $purchaseDate,
+                                'description'      => "Payment for Purchase #{$purchase->invoice_no} (via {$sourceAccount->title}) [{$pvid}]",
+                                'opening_balance'  => $latestVendorBalance,
+                                'previous_balance' => $latestVendorBalance,
+                                'debit_amount'     => $amt,
+                                'closing_balance'  => $latestVendorBalance - $amt,
+                            ]);
+
+                            $latestVendorBalance -= $amt;
+                        }
+                    }
+                }
             }
 
             // link gatepass -> purchase (and keep status)
@@ -1200,9 +1203,22 @@ class PurchaseController extends Controller
         $branchId = $purchase->branch_id;
         $bankAccounts = $this->getAccountsWithLiveBalances($branchId, $isSuperAdmin);
 
-        $voucher = \App\Models\PaymentVoucher::where('reference_no', 'LIKE', '%' . $purchase->invoice_no . '%')
-            ->orWhere('remarks', 'LIKE', '%' . $purchase->invoice_no . '%')
-            ->first();
+        $invNo = (string)$purchase->invoice_no;
+        $voucher = \App\Models\PaymentVoucher::where(function ($q) {
+                $q->whereNull('status')->orWhere('status', '!=', 'voided');
+            })
+            ->where(function ($q) use ($invNo) {
+                $q->where('remarks', 'Payment for Purchase Invoice: ' . $invNo)
+                  ->orWhere('remarks', 'like', 'Payment for Purchase Invoice: ' . $invNo . ' (%')
+                  ->orWhere('reference_no', $invNo)
+                  ->orWhere('reference_no', 'like', '%"' . $invNo . '"%');
+            })
+            ->get()
+            ->first(function ($v) use ($invNo) {
+                $refs = \App\Services\VoucherService::safeDecodeArray($v->reference_no);
+                return in_array($invNo, array_map('strval', $refs), true)
+                    || str_starts_with((string)$v->remarks, 'Payment for Purchase Invoice: ' . $invNo);
+            });
         $prefilledPayments = [];
         if ($voucher) {
             $rowAccountIds = json_decode($voucher->row_account_id, true) ?? [];
@@ -1564,16 +1580,36 @@ class PurchaseController extends Controller
                 }
 
                 // --- 2. ROLLBACK OLD PAYMENTS (Refund Bank/Cash accounts & delete old ledger/voucher entries) ---
-                $oldVouchers = \App\Models\PaymentVoucher::where(function($q) use ($purchase) {
-                    $q->where('reference_no', 'LIKE', '%' . $purchase->invoice_no . '%')
-                      ->orWhere('remarks', 'LIKE', '%' . $purchase->invoice_no . '%');
+                $invoiceNo = (string)$purchase->invoice_no;
+                $candidateVouchers = \App\Models\PaymentVoucher::where(function ($q) use ($invoiceNo) {
+                    $q->where('remarks', 'Payment for Purchase Invoice: ' . $invoiceNo)
+                      ->orWhere('remarks', 'like', 'Payment for Purchase Invoice: ' . $invoiceNo . ' (%')
+                      ->orWhere('reference_no', $invoiceNo)
+                      ->orWhere('reference_no', 'like', '%"' . $invoiceNo . '"%');
                 })->get();
 
+                $oldVouchers = $candidateVouchers->filter(function ($v) use ($invoiceNo) {
+                    $refs = \App\Services\VoucherService::safeDecodeArray($v->reference_no);
+                    if (in_array($invoiceNo, array_map('strval', $refs), true)) {
+                        return true;
+                    }
+                    return str_starts_with((string)$v->remarks, 'Payment for Purchase Invoice: ' . $invoiceNo);
+                });
+
+                $affectedAccountIds = [];
                 foreach ($oldVouchers as $oldVoucher) {
-                    // Delete old account ledger entries
-                    \App\Models\AccountLedgerEntry::where('voucher_no', $oldVoucher->pvid)->delete();
-                    // Delete the old voucher record
+                    $aleQuery = \App\Models\AccountLedgerEntry::where('voucher_type', 'payment')
+                        ->where('voucher_no', $oldVoucher->pvid);
+                    $affectedAccountIds = array_merge(
+                        $affectedAccountIds,
+                        (clone $aleQuery)->pluck('account_id')->toArray()
+                    );
+                    $aleQuery->delete();
                     $oldVoucher->delete();
+                }
+
+                foreach (array_unique(array_filter(array_map('intval', $affectedAccountIds))) as $accId) {
+                    \App\Models\AccountLedgerEntry::recalculateRunningBalance($accId);
                 }
 
                 // Delete old vendor ledger entries for payment
@@ -1595,44 +1631,11 @@ class PurchaseController extends Controller
                 // --- 3. POST NEW PAYMENTS (if Pay Now is active) ---
                 if ($paymentType === 'pay_now' && !empty($paymentAccountIds) && $paidAmount > 0) {
                     $rowAccountHeads = [];
-                    $pvid = \App\Models\PaymentVoucher::generateInvoiceNo();
-
-                    foreach ($paymentAccountIds as $index => $accId) {
-                        $amt = $paymentAmounts[$index];
+                    foreach ($paymentAccountIds as $accId) {
                         $sourceAccount = \App\Models\Account::find($accId);
-                        if ($sourceAccount) {
-                            $rowAccountHeads[] = $sourceAccount->head_id ?? 1;
-
-                            // Post to account ledger
-                            $this->postLedgerEntry(
-                                $accId, 
-                                'payment', 
-                                $pvid, 
-                                null, 
-                                $purchase->purchase_date ?? now()->toDateString(), 
-                                'Payment for Purchase Invoice: ' . $purchase->invoice_no, 
-                                0, 
-                                $amt
-                             );
-
-                            // Post to vendor ledger for payment (temporary running balance, recalculated below)
-                            if ($purchase->vendor_id) {
-                                \App\Models\VendorLedger::create([
-                                    'vendor_id'        => $purchase->vendor_id,
-                                    'branch_id'        => $branchId,
-                                    'admin_or_user_id' => auth()->id(),
-                                    'transaction_type' => 'payment',
-                                    'reference_id'     => $purchase->id,
-                                    'transaction_date' => $purchase->purchase_date ?? now(),
-                                    'description'      => "Payment for Purchase #{$purchase->invoice_no} (via {$sourceAccount->title})",
-                                    'opening_balance'  => 0,
-                                    'previous_balance' => 0,
-                                    'debit_amount'     => $amt,
-                                    'closing_balance'  => 0,
-                                ]);
-                            }
-                        }
+                        $rowAccountHeads[] = $sourceAccount?->head_id ?? 1;
                     }
+                    $pvid = \App\Models\PaymentVoucher::generateInvoiceNo();
 
                     // Determine voucher branch: prefer paying account's branch, fallback to purchase branch, fallback to auth branch
                     $voucherBranchId = (int)$branchId;
@@ -1646,11 +1649,11 @@ class PurchaseController extends Controller
                         $voucherBranchId = (int)Auth::user()->branch_id;
                     }
 
-                    // Create new payment voucher
                     $discountsArray = array_fill(0, count($paymentAccountIds), 0);
                     $purchaseDateYmd = $purchase->purchase_date ? \Carbon\Carbon::parse($purchase->purchase_date)->format('Y-m-d') : now()->format('Y-m-d');
 
-                    \App\Models\PaymentVoucher::create([
+                    // Create payment voucher first so ALE rows always receive valid voucher_id
+                    $pv = \App\Models\PaymentVoucher::create([
                         'pvid'                => $pvid,
                         'branch_id'           => $voucherBranchId ?? 1,
                         'receipt_date'        => $purchaseDateYmd,
@@ -1665,7 +1668,46 @@ class PurchaseController extends Controller
                         'discount_value'      => json_encode($discountsArray),
                         'amount'              => json_encode($paymentAmounts),
                         'total_amount'        => $paidAmount,
+                        'status'              => 'active',
+                        'processed'           => true,
                     ]);
+
+                    foreach ($paymentAccountIds as $index => $accId) {
+                        $amt = $paymentAmounts[$index];
+                        $sourceAccount = \App\Models\Account::find($accId);
+                        if ($sourceAccount) {
+                            \App\Services\VoucherService::postLedgerEntry(
+                                (int)$accId,
+                                'payment',
+                                $pvid,
+                                $pv->id,
+                                $purchaseDateYmd,
+                                'Payment for Purchase Invoice: ' . $purchase->invoice_no,
+                                0,
+                                (float)$amt,
+                                auth()->id(),
+                                true,
+                                true
+                            );
+
+                            // Post to vendor ledger for payment (temporary running balance, recalculated below)
+                            if ($purchase->vendor_id) {
+                                \App\Models\VendorLedger::create([
+                                    'vendor_id'        => $purchase->vendor_id,
+                                    'branch_id'        => $branchId,
+                                    'admin_or_user_id' => auth()->id(),
+                                    'transaction_type' => 'payment',
+                                    'reference_id'     => $purchase->id,
+                                    'transaction_date' => $purchaseDateYmd,
+                                    'description'      => "Payment for Purchase #{$purchase->invoice_no} (via {$sourceAccount->title}) [{$pvid}]",
+                                    'opening_balance'  => 0,
+                                    'previous_balance' => 0,
+                                    'debit_amount'     => $amt,
+                                    'closing_balance'  => 0,
+                                ]);
+                            }
+                        }
+                    }
                 }
 
                 // Sync VendorRemaining records
@@ -1817,6 +1859,35 @@ class PurchaseController extends Controller
                 if (!empty($movs)) {
                     DB::table('stock_movements')->insert($movs);
                 }
+            }
+
+            // Clean linked Payment Vouchers and Account Ledger entries for this purchase
+            $invoiceNo = (string)$purchase->invoice_no;
+            $candidateVouchers = \App\Models\PaymentVoucher::where(function ($q) use ($invoiceNo) {
+                $q->where('remarks', 'Payment for Purchase Invoice: ' . $invoiceNo)
+                  ->orWhere('remarks', 'like', 'Payment for Purchase Invoice: ' . $invoiceNo . ' (%')
+                  ->orWhere('reference_no', $invoiceNo)
+                  ->orWhere('reference_no', 'like', '%"' . $invoiceNo . '"%');
+            })->get();
+
+            $linkedVouchers = $candidateVouchers->filter(function ($v) use ($invoiceNo) {
+                $refs = \App\Services\VoucherService::safeDecodeArray($v->reference_no);
+                if (in_array($invoiceNo, array_map('strval', $refs), true)) {
+                    return true;
+                }
+                return str_starts_with((string)$v->remarks, 'Payment for Purchase Invoice: ' . $invoiceNo);
+            });
+
+            $affectedAleAccountIds = [];
+            foreach ($linkedVouchers as $lv) {
+                $aleQ = \App\Models\AccountLedgerEntry::where('voucher_type', 'payment')
+                    ->where('voucher_no', $lv->pvid);
+                $affectedAleAccountIds = array_merge($affectedAleAccountIds, (clone $aleQ)->pluck('account_id')->toArray());
+                $aleQ->delete();
+                $lv->delete();
+            }
+            foreach (array_unique(array_filter(array_map('intval', $affectedAleAccountIds))) as $accId) {
+                \App\Models\AccountLedgerEntry::recalculateRunningBalance($accId);
             }
 
             // Sync Vendor Ledger: delete entries and recalculate
@@ -1984,99 +2055,126 @@ class PurchaseController extends Controller
             }
         }
 
-        \DB::transaction(function () use ($validated, $purchase, $alreadyReturned, $purchasedQty) {
-            // Generate Return Invoice #
-            $lastReturn = \App\Models\PurchaseReturn::latest()->first();
-            $nextInvoice = 'RTN-' . str_pad(($lastReturn ? $lastReturn->id : 0) + 1, 5, '0', STR_PAD_LEFT);
+        try {
+            \DB::transaction(function () use ($validated, $purchase, $alreadyReturned, $purchasedQty) {
+                // Generate Return Invoice #
+                $lastReturn = \App\Models\PurchaseReturn::latest()->first();
+                $nextInvoice = 'RTN-' . str_pad(($lastReturn ? $lastReturn->id : 0) + 1, 5, '0', STR_PAD_LEFT);
 
-            // Create main return record
-            $return = \App\Models\PurchaseReturn::create([
-                'vendor_id'     => $validated['vendor_id'],
-                'purchase_id'   => $purchase->id,
-                'warehouse_id'  => $validated['warehouse_id'],
-                'return_invoice' => $nextInvoice,
-                'return_date'   => $validated['return_date'],
-                'return_reason' => $validated['return_reason'] ?? null,
-                'bill_amount'   => 0, // calculated below
-                'item_discount' => 0,
-                'extra_discount' => $validated['discount'] ?? 0,
-                'net_amount'    => 0,
-                'paid'          => 0,
-                'balance'       => 0,
-                'remarks'       => $validated['remarks'] ?? null,
-            ]);
-
-            $subtotal = 0; // Gross subtotal before item discount
-            $totalItemDiscount = 0;
-            $branchId = (int)($purchase->branch_id ?? 1);
-            $warehouseId = (int)$validated['warehouse_id'];
-
-            foreach ($validated['product_id'] as $index => $productId) {
-                $qty   = (float)$validated['qty'][$index];
-                if ($qty <= 0) continue;
-
-                $price = (float)$validated['price'][$index];
-                $disc  = (float)($validated['item_disc'][$index] ?? 0);
-                $unit  = $validated['unit'][$index];
-                
-                $lineTotal = ($price * $qty) - $disc;
-
-                \App\Models\PurchaseReturnItem::create([
-                    'purchase_return_id' => $return->id,
-                    'product_id'         => $productId,
-                    'qty'                => $qty,
-                    'price'              => $price,
-                    'item_discount'      => $disc,
-                    'unit'               => $unit,
-                    'line_total'         => $lineTotal,
+                // Create main return record
+                $return = \App\Models\PurchaseReturn::create([
+                    'vendor_id'     => $validated['vendor_id'],
+                    'purchase_id'   => $purchase->id,
+                    'warehouse_id'  => $validated['warehouse_id'],
+                    'return_invoice' => $nextInvoice,
+                    'return_date'   => $validated['return_date'],
+                    'return_reason' => $validated['return_reason'] ?? null,
+                    'bill_amount'   => 0, // calculated below
+                    'item_discount' => 0,
+                    'extra_discount' => $validated['discount'] ?? 0,
+                    'net_amount'    => 0,
+                    'paid'          => 0,
+                    'balance'       => 0,
+                    'remarks'       => $validated['remarks'] ?? null,
                 ]);
 
-                $retProd = Product::find($productId);
-                $retIpp = (float)($retProd?->piece_per_pack ?? 1);
-                $retMult = $retIpp > 1 ? $retIpp : 1;
-                $retStockDelta = \App\Models\Product::parseCartonQtyToPieces($qty, $retIpp);
+                $subtotal = 0; // Gross subtotal before item discount
+                $totalItemDiscount = 0;
+                $branchId = (int)($purchase->branch_id ?? 1);
+                $warehouseId = (int)$validated['warehouse_id'];
 
-                // Update stock (deduct)
-                $this->upsertStocks((int)$productId, -$retStockDelta, $branchId, $warehouseId);
+                // Validate aggregate physical stock before deducting
+                $stockCheckLines = [];
+                foreach ($validated['product_id'] as $index => $productId) {
+                    $qty = (float)$validated['qty'][$index];
+                    if ($qty <= 0) continue;
+                    $retProd = Product::find($productId);
+                    $retIpp = (float)($retProd?->piece_per_pack ?? 1);
+                    $retStockDelta = \App\Models\Product::parseCartonQtyToPieces($qty, $retIpp);
+                    $stockCheckLines[] = [
+                        'product_id'   => (int)$productId,
+                        'branch_id'    => $branchId,
+                        'warehouse_id' => $warehouseId,
+                        'qty_pieces'   => $retStockDelta,
+                        'product_name' => $retProd?->item_name,
+                    ];
+                }
+                \App\Services\StockGuardService::validateAvailabilityBatch($stockCheckLines);
 
-                // Add Stock Movement
-                \DB::table('stock_movements')->insert([
-                    'product_id' => (int)$productId,
-                    'branch_id'  => $branchId,
-                    'type'       => 'out',
-                    'qty'        => $retStockDelta,
-                    'ref_type'   => 'PURCHASE_RETURN',
-                    'ref_id'     => $return->id,
-                    'note'       => "Purchase Return Invoice #{$nextInvoice} against Purchase Invoice #{$purchase->invoice_no}",
-                    'created_at' => now(),
-                    'updated_at' => now(),
+                foreach ($validated['product_id'] as $index => $productId) {
+                    $qty   = (float)$validated['qty'][$index];
+                    if ($qty <= 0) continue;
+
+                    $price = (float)$validated['price'][$index];
+                    $disc  = (float)($validated['item_disc'][$index] ?? 0);
+                    $unit  = $validated['unit'][$index];
+                    
+                    $lineTotal = ($price * $qty) - $disc;
+
+                    \App\Models\PurchaseReturnItem::create([
+                        'purchase_return_id' => $return->id,
+                        'product_id'         => $productId,
+                        'qty'                => $qty,
+                        'price'              => $price,
+                        'item_discount'      => $disc,
+                        'unit'               => $unit,
+                        'line_total'         => $lineTotal,
+                    ]);
+
+                    $retProd = Product::find($productId);
+                    $retIpp = (float)($retProd?->piece_per_pack ?? 1);
+                    $retStockDelta = \App\Models\Product::parseCartonQtyToPieces($qty, $retIpp);
+
+                    // Enforce non-negative warehouse/branch stock before deducting
+                    \App\Services\StockGuardService::validateAndDeduct(
+                        productId: (int)$productId,
+                        branchId: $branchId,
+                        warehouseId: $warehouseId,
+                        qtyPieces: (float)$retStockDelta,
+                        productName: $retProd?->item_name
+                    );
+
+                    // Add Stock Movement
+                    \DB::table('stock_movements')->insert([
+                        'product_id' => (int)$productId,
+                        'branch_id'  => $branchId,
+                        'type'       => 'out',
+                        'qty'        => $retStockDelta,
+                        'ref_type'   => 'PURCHASE_RETURN',
+                        'ref_id'     => $return->id,
+                        'note'       => "Purchase Return Invoice #{$nextInvoice} against Purchase Invoice #{$purchase->invoice_no}",
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+
+                    $subtotal += ($price * $qty);
+                    $totalItemDiscount += $disc;
+                }
+
+                $extraDisc = (float)($validated['discount'] ?? 0);
+                $netAmount = ($subtotal - $totalItemDiscount) - $extraDisc;
+
+                $return->update([
+                    'bill_amount'   => $subtotal,
+                    'item_discount' => $totalItemDiscount,
+                    'net_amount'    => $netAmount,
+                    'balance'       => $netAmount,
                 ]);
 
-                $subtotal += ($price * $qty);
-                $totalItemDiscount += $disc;
-            }
+                // Update Vendor Ledger (via ERP standard Credit Note)
+                \App\Services\VendorLedgerService::recordCreditNote(
+                    vendorId: $validated['vendor_id'],
+                    amount: $netAmount,
+                    referenceId: $return->id,
+                    description: "Purchase Return Invoice #{$nextInvoice} against Purchase Invoice #{$purchase->invoice_no}"
+                );
 
-            $extraDisc = (float)($validated['discount'] ?? 0);
-            $netAmount = ($subtotal - $totalItemDiscount) - $extraDisc;
-
-            $return->update([
-                'bill_amount'   => $subtotal,
-                'item_discount' => $totalItemDiscount,
-                'net_amount'    => $netAmount,
-                'balance'       => $netAmount,
-            ]);
-
-            // Update Vendor Ledger (via ERP standard Credit Note)
-            \App\Services\VendorLedgerService::recordCreditNote(
-                vendorId: $validated['vendor_id'],
-                amount: $netAmount,
-                referenceId: $return->id,
-                description: "Purchase Return Invoice #{$nextInvoice} against Purchase Invoice #{$purchase->invoice_no}"
-            );
-
-            // Recalculate Vendor Ledger balances
-            $this->recalculateLedgerBalances($validated['vendor_id']);
-        });
+                // Recalculate Vendor Ledger balances
+                $this->recalculateLedgerBalances($validated['vendor_id']);
+            });
+        } catch (\App\Exceptions\InsufficientStockException $e) {
+            return redirect()->back()->with('error', $e->getMessage())->withErrors(['error' => $e->getMessage()])->withInput();
+        }
 
         return redirect()->route('purchase.return.index')->with('success', 'Purchase return successfully created.');
     }
@@ -2373,19 +2471,42 @@ class PurchaseController extends Controller
 
             $partyLabel = $purchase->vendor->name ?? $purchase->vendor_name ?? 'Local Supplier';
 
-            // 2. Post to Account Ledger (Credit Bank/Cash)
-            $this->postLedgerEntry(
-                $account->id,
+            // 2. Create Payment Voucher record FIRST so ALE always links to $pv->id
+            $pv = \App\Models\PaymentVoucher::create([
+                'pvid'                => $pvid,
+                'branch_id'           => $branchId,
+                'receipt_date'        => $validated['date'],
+                'entry_date'          => now()->format('Y-m-d'),
+                'type'                => $purchase->vendor_id ? 'vendor' : 'local_market',
+                'party_id'            => $purchase->vendor_id ? $purchase->vendor_id : null,
+                'remarks'             => "Payment for Purchase Invoice: {$purchase->invoice_no} ({$partyLabel}). " . ($validated['note'] ?? ''),
+                'narration_id'        => json_encode(['1']),
+                'reference_no'        => json_encode([$purchase->invoice_no]),
+                'row_account_head'    => json_encode([$account->head_id ?? 1]),
+                'row_account_id'      => json_encode([$account->id]),
+                'discount_value'      => json_encode([0]),
+                'amount'              => json_encode([$amount]),
+                'total_amount'        => $amount,
+                'status'              => 'active',
+                'processed'           => true,
+            ]);
+
+            // 3. Post to Account Ledger (Credit Bank/Cash)
+            \App\Services\VoucherService::postLedgerEntry(
+                (int)$account->id,
                 'payment',
                 $pvid,
-                null,
+                $pv->id,
                 $validated['date'],
                 "Payment for Purchase Inv #{$purchase->invoice_no} ({$partyLabel}). " . ($validated['note'] ?? ''),
                 0,
-                $amount
+                (float)$amount,
+                auth()->id(),
+                true,
+                true
             );
 
-            // 3. Post to Vendor Ledger if vendor exists (Debit Vendor Payable)
+            // 4. Post to Vendor Ledger if vendor exists (Debit Vendor Payable)
             if ($purchase->vendor_id) {
                 $lastLedger = VendorLedger::where('vendor_id', $purchase->vendor_id)
                     ->where('branch_id', $branchId)
@@ -2403,31 +2524,13 @@ class PurchaseController extends Controller
                     'transaction_type' => 'payment',
                     'reference_id'     => $purchase->id,
                     'transaction_date' => $validated['date'],
-                    'description'      => "Payment for Purchase #{$purchase->invoice_no} (via {$account->title})" . (!empty($validated['note']) ? ' - ' . $validated['note'] : ''),
+                    'description'      => "Payment for Purchase #{$purchase->invoice_no} (via {$account->title}) [{$pvid}]" . (!empty($validated['note']) ? ' - ' . $validated['note'] : ''),
                     'opening_balance'  => $currentVendorBal,
                     'previous_balance' => $currentVendorBal,
                     'debit_amount'     => $amount,
                     'closing_balance'  => $currentVendorBal - $amount,
                 ]);
             }
-
-            // 4. Create Payment Voucher record
-            \App\Models\PaymentVoucher::create([
-                'pvid'                => $pvid,
-                'branch_id'           => $branchId,
-                'receipt_date'        => $validated['date'],
-                'entry_date'          => now()->format('Y-m-d'),
-                'type'                => $purchase->vendor_id ? 'vendor' : 'local_market',
-                'party_id'            => $purchase->vendor_id ? $purchase->vendor_id : null,
-                'remarks'             => "Payment for Purchase Invoice: {$purchase->invoice_no} ({$partyLabel}). " . ($validated['note'] ?? ''),
-                'narration_id'        => json_encode(['1']),
-                'reference_no'        => json_encode([$purchase->invoice_no]),
-                'row_account_head'    => json_encode([$account->head_id ?? 1]),
-                'row_account_id'      => json_encode([$account->id]),
-                'discount_value'      => json_encode([0]),
-                'amount'              => json_encode([$amount]),
-                'total_amount'        => $amount,
-            ]);
         });
 
         $msg = "Payment of Rs. " . number_format($amount, 2) . " recorded successfully for Purchase Invoice #{$purchase->invoice_no}.";
@@ -2594,21 +2697,6 @@ class PurchaseController extends Controller
      */
     private function recalculateLedgerBalances(int $vendorId): void
     {
-        $entries = VendorLedger::where('vendor_id', $vendorId)
-            ->orderBy('created_at', 'asc')
-            ->orderBy('id', 'asc')
-            ->get();
-
-        $runningBalance = 0;
-        foreach ($entries as $entry) {
-            $entry->opening_balance = $runningBalance;
-            $entry->previous_balance = $runningBalance;
-            
-            $runningBalance += (float)($entry->credit_amount ?? 0) - (float)($entry->debit_amount ?? 0);
-            
-            $entry->closing_balance = $runningBalance;
-            $entry->running_balance = $runningBalance;
-            $entry->save();
-        }
+        \App\Services\VoucherService::recalculateVendorLedger($vendorId);
     }
 }

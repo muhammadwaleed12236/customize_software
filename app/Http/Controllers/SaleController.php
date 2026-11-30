@@ -25,7 +25,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use App\Models\StockMovement;
 use App\Models\Notification;
+use App\Exceptions\InsufficientStockException;
 use App\Services\StockAlertService;
+use App\Services\StockGuardService;
 use Illuminate\Support\Facades\Auth;
 use App\Models\Branch;
 use App\Models\SalesOfficer;
@@ -273,6 +275,22 @@ class SaleController extends Controller
                     }
                 }
 
+                // Aggregate & validate non-negative stock availability across all items BEFORE creating Sale/invoice counter
+                $stockCheckLines = [];
+                foreach ($items as $it) {
+                    $prod = Product::find($it->product_id);
+                    $deductPieces = Product::parseCartonQtyToPieces($it->sales_qty, (float)($prod->piece_per_pack ?? 1), $it->sale_unit ?? null);
+                    $stockCheckLines[] = [
+                        'product_id'   => (int) $it->product_id,
+                        'variant_id'   => $it->variant_id ?? null,
+                        'branch_id'    => (int) $branchId,
+                        'warehouse_id' => $it->warehouse_id,
+                        'qty_pieces'   => $deductPieces,
+                        'product_name' => $prod?->item_name,
+                    ];
+                }
+                StockGuardService::validateAvailabilityBatch($stockCheckLines);
+
                 /* ================= CREATE SALE ================= */
                 $invoiceNo = null;
                 try {
@@ -410,88 +428,27 @@ class SaleController extends Controller
                     $wid = $it->warehouse_id;
                     $itemBranchId = $branchId;
 
-                    // Deduct from warehouse_stocks (unified inventory table)
-                    $warehousestock = WarehouseStock::lockForUpdate()
-                        ->where('product_id', $it->product_id)
-                        ->where('branch_id', $itemBranchId)
-                        ->when(!empty($it->variant_id), function($q) use ($it) {
-                            $q->where('variant_id', $it->variant_id);
-                        }, function($q) {
-                            $q->whereNull('variant_id');
-                        })
-                        ->when(is_null($wid), function ($q) {
-                            $q->whereNull('warehouse_id');
-                        }, function ($q) use ($wid) {
-                            $q->where('warehouse_id', $wid);
-                        })
-                        ->first();
-
-                    if (!$warehousestock) {
-                        Log::info('Stock record not found, creating initial 0 stock row', [
-                            'product_id' => $it->product_id,
-                            'variant_id' => $it->variant_id ?? null,
-                            'branch_id' => $itemBranchId,
-                            'warehouse_id' => $wid ?? 'NULL (branch stock)',
-                        ]);
-                        $warehousestock = WarehouseStock::create([
-                            'product_id'   => $it->product_id,
-                            'variant_id'   => $it->variant_id ?? null,
-                            'branch_id'    => $itemBranchId,
-                            'warehouse_id' => $wid,
-                            'quantity'     => 0,
-                        ]);
-                    }
-
                     $prod = Product::find($it->product_id);
                     $isPiece = isset($it->sale_unit) && strtolower($it->sale_unit) === 'pcs';
                     $multiplier = (!$isPiece && $prod && $prod->piece_per_pack > 1) ? (float)$prod->piece_per_pack : 1;
                     $deductPieces = \App\Models\Product::parseCartonQtyToPieces($it->sales_qty, (float)($prod->piece_per_pack ?? 1), $it->sale_unit ?? null);
 
-                    $currentWhQty = $warehousestock->quantity ?? 0;
-                    $newWhQty = $currentWhQty - $deductPieces;
+                    $deducted = StockGuardService::validateAndDeduct(
+                        productId: (int) $it->product_id,
+                        branchId: (int) $itemBranchId,
+                        warehouseId: $wid,
+                        qtyPieces: (float) $deductPieces,
+                        variantId: !empty($it->variant_id) ? (int) $it->variant_id : null,
+                        productName: $prod?->item_name
+                    );
 
-                    $warehousestock->quantity = $newWhQty;
-                    $warehousestock->save();
-
-                    Log::info('Deducted from warehouse_stocks', [
-                        'product_id' => $it->product_id,
-                        'branch_id' => $itemBranchId,
-                        'warehouse_id' => $wid ?? 'NULL (branch stock)',
-                        'qty_before' => $currentWhQty,
-                        'qty_after' => $newWhQty,
-                        'deduct_pieces' => $deductPieces,
-                    ]);
-
-                    /* ================= DEDUCT FROM STOCK (BRANCH-LEVEL) ================= */
-                    $stock = Stock::lockForUpdate()
-                        ->where('product_id', $it->product_id)
-                        ->where('branch_id', $itemBranchId)
-                        ->when(!empty($it->variant_id), function($q) use ($it) {
-                            $q->where('variant_id', $it->variant_id);
-                        }, function($q) {
-                            $q->whereNull('variant_id');
-                        })
-                        ->first();
-
-                    if (!$stock) {
-                        $stock = Stock::create([
-                            'product_id' => $it->product_id,
-                            'variant_id' => $it->variant_id ?? null,
-                            'branch_id'  => $itemBranchId,
-                            'qty'        => 0,
-                        ]);
-                    }
-
-                    $stockBefore = $stock->qty ?? 0;
-                    $stock->qty = $stockBefore - $deductPieces;
-                    $stock->save();
-                    
-                    Log::info('Deducted from stocks (branch-level)', [
-                        'product_id' => $it->product_id,
-                        'variant_id' => $it->variant_id ?? null,
-                        'branch_id' => $itemBranchId,
-                        'qty_before' => $stockBefore,
-                        'qty_after' => $stock->qty,
+                    Log::info('Deducted stock atomically for sale item', [
+                        'product_id'    => $it->product_id,
+                        'variant_id'    => $it->variant_id ?? null,
+                        'branch_id'     => $itemBranchId,
+                        'warehouse_id'  => $wid ?? 'NULL (branch stock)',
+                        'qty_before'    => $deducted['qty_before'],
+                        'qty_after'     => $deducted['qty_after'],
                         'deduct_pieces' => $deductPieces,
                     ]);
 
@@ -1314,95 +1271,95 @@ class SaleController extends Controller
             abort(403, 'Main-store quick post allowed only for cash, walking or credit customers. Current party type: ' . ($booking->party_type ?? 'not set'));
         }
 
-        /* ================= CHECK WAREHOUSE STOCK AVAILABILITY ================= */
-        // ERP STANDARD: Validate TOTAL available stock (shop + all warehouses)
-        // For "Sale" button: check total stock in branch (warehouse_id = NULL + warehouse_id > 0)
+        /* ================= CHECK PER-LOCATION STOCK AVAILABILITY (NO NEGATIVE STOCK) ================= */
         $missingProducts = [];
         $stockCheckDetails = [];
-        
-        $forceSale = (bool) ($request->input('force_sale', 0));
-
-        foreach ($booking->items as $item) {
-            // Sum ALL stock for this product in this branch (both shop and warehouses)
-            $totalStock = (float) WarehouseStock::where('product_id', $item->product_id)
-                ->where('branch_id', $booking->branch_id)
-                // Include BOTH: warehouse_id = NULL (shop) and warehouse_id > 0 (warehouses)
-                ->sum('quantity');
-            
-            $product = Product::find($item->product_id);
-            $productName = $product?->item_name ?? "Product #{$item->product_id}";
-            
-            $stockCheckDetails[] = [
-                'product_id' => $item->product_id,
-                'product_name' => $productName,
-                'branch_id' => $booking->branch_id,
-                'total_stock_found' => $totalStock,
-                'required_qty' => $item->sales_qty
-            ];
-            
-            if ($totalStock < $item->sales_qty) {
-                $missingProducts[] = $productName;
-            }
-        }
-
-        // If any products missing AND not force sale, abort with error
-        if (!empty($missingProducts) && !$forceSale) {
-            Log::warning('Sale button: Product stock not available - Detailed Check', [
-                'booking_id' => $booking->id,
-                'missing_products' => $missingProducts,
-                'branch_id' => $booking->branch_id,
-                'stock_check_details' => $stockCheckDetails
-            ]);
-            abort(422, 'Shop does not have product stock available: ' . implode(', ', $missingProducts));
-        }
-        
-        Log::info('Sale button: Stock validation passed or force_sale applied', [
-            'booking_id' => $booking->id,
-            'branch_id' => $booking->branch_id,
-            'force_sale' => $forceSale,
-            'stock_check_details' => $stockCheckDetails
-        ]);
-
-        // All products have stock or force sale accepted - proceed with intelligent warehouse allocation
-        // For each product: prefer shop stock (warehouse_id = NULL), fallback to warehouses
+        $allocatedUsed = [];
         $map = [];
+
         foreach ($booking->items as $item) {
-            $warehouseId = null;  // Default to NULL (shop/branch stock)
-            
-            // Check if shop stock exists for this product
-            $shopStock = WarehouseStock::where('product_id', $item->product_id)
-                ->where('branch_id', $booking->branch_id)
-                ->whereNull('warehouse_id')
-                ->first();
-            
-            if ($shopStock && $shopStock->quantity >= $item->sales_qty) {
-                // Shop has sufficient stock - use it (warehouse_id = NULL)
-                $warehouseId = null;
+            $prod = Product::find($item->product_id);
+            $productName = $prod?->item_name ?? "Product #{$item->product_id}";
+            $variantId = !empty($item->variant_id) ? (int) $item->variant_id : null;
+            $requiredPieces = Product::parseCartonQtyToPieces(
+                $item->sales_qty,
+                (float) ($prod->piece_per_pack ?? 1),
+                $item->sale_unit ?? null
+            );
+
+            $chosenWhId = null;
+            $allocated = false;
+
+            // 1. Prefer Shop stock (warehouse_id IS NULL or 0) if sufficient
+            $shopSnap = StockGuardService::inspectLocationStock(
+                (int) $item->product_id,
+                (int) $booking->branch_id,
+                null,
+                $variantId,
+                false
+            );
+            $shopKey = "{$item->product_id}:" . ($variantId ?? 0) . ':shop';
+            $shopRemaining = $shopSnap['available_loc'] - ($allocatedUsed[$shopKey] ?? 0.0);
+
+            if ($shopRemaining >= $requiredPieces && $shopRemaining > 0) {
+                $chosenWhId = null;
+                $allocatedUsed[$shopKey] = ($allocatedUsed[$shopKey] ?? 0.0) + $requiredPieces;
+                $allocated = true;
             } else {
-                // Find first warehouse with sufficient stock
-                $warehouseStock = WarehouseStock::where('product_id', $item->product_id)
+                // 2. Fallback to first branch warehouse with sufficient stock
+                $branchWhRows = WarehouseStock::where('product_id', $item->product_id)
                     ->where('branch_id', $booking->branch_id)
                     ->whereNotNull('warehouse_id')
-                    ->where('quantity', '>=', $item->sales_qty)
-                    ->first();
-                
-                if ($warehouseStock) {
-                    $warehouseId = $warehouseStock->warehouse_id;  // Use warehouse_id > 0
-                } else {
-                    // Default to shop stock (warehouse_id = NULL) so shop stock will be decremented into negative
-                    $warehouseId = null;
+                    ->where('warehouse_id', '>', 0)
+                    ->when($variantId, fn($q) => $q->where('variant_id', $variantId), fn($q) => $q->whereNull('variant_id'))
+                    ->orderByDesc('quantity')
+                    ->get();
+
+                foreach ($branchWhRows as $whRow) {
+                    $whKey = "{$item->product_id}:" . ($variantId ?? 0) . ':wh_' . $whRow->warehouse_id;
+                    $whRemaining = (float) $whRow->quantity - ($allocatedUsed[$whKey] ?? 0.0);
+                    if ($whRemaining >= $requiredPieces && $whRemaining > 0) {
+                        $chosenWhId = (int) $whRow->warehouse_id;
+                        $allocatedUsed[$whKey] = ($allocatedUsed[$whKey] ?? 0.0) + $requiredPieces;
+                        $allocated = true;
+                        break;
+                    }
                 }
             }
-            
-            $map[$item->product_id] = $warehouseId;
+
+            $stockCheckDetails[] = [
+                'product_id'      => $item->product_id,
+                'product_name'    => $productName,
+                'branch_id'       => $booking->branch_id,
+                'required_pieces' => $requiredPieces,
+                'allocated'       => $allocated,
+                'chosen_wh_id'    => $chosenWhId,
+            ];
+
+            if (!$allocated) {
+                $missingProducts[] = $productName;
+            } else {
+                $map[$item->product_id] = $chosenWhId;
+            }
         }
 
-        Log::info('Sale button: All products validated, proceeding with smart warehouse allocation', [
-            'booking_id' => $booking->id,
-            'party_type' => $ptype,
-            'product_count' => count($map),
-            'warehouse_map' => $map,
-            'has_receipt_data' => !empty($request->receipt_account_id) ? 'yes' : 'no'
+        if (!empty($missingProducts)) {
+            $errMsg = 'Insufficient stock available in shop or warehouses for: ' . implode(', ', array_unique($missingProducts)) . '. Negative stock sales are not allowed.';
+            Log::warning('Sale button blocked: insufficient stock', [
+                'booking_id'          => $booking->id,
+                'missing_products'    => $missingProducts,
+                'branch_id'           => $booking->branch_id,
+                'stock_check_details' => $stockCheckDetails,
+            ]);
+            return response()->json(['ok' => false, 'error' => $errMsg], 422);
+        }
+
+        Log::info('Sale button: All products validated non-negative, proceeding with warehouse allocation', [
+            'booking_id'       => $booking->id,
+            'party_type'       => $ptype,
+            'product_count'    => count($map),
+            'warehouse_map'    => $map,
+            'has_receipt_data' => !empty($request->receipt_account_id) ? 'yes' : 'no',
         ]);
 
         // Merge mapping into request and delegate to existing ajaxPost (reuses full posting logic)
@@ -1488,6 +1445,28 @@ class SaleController extends Controller
                         $booking->save();
                     }
                 }
+
+                // Validate stock availability BEFORE incrementing invoice_counter or creating Sale
+                $dispatchMap = $request->input('dispatch_qty', []);
+                $partialStockLines = [];
+                foreach ($booking->items as $it) {
+                    $pid = $it->product_id;
+                    $fullSaleQty = (float) $it->sales_qty;
+                    $dispatchQty = isset($dispatchMap[$pid]) ? (float) $dispatchMap[$pid] : $fullSaleQty;
+                    $dispatchQty = max(0, min($fullSaleQty, $dispatchQty));
+                    if ($dispatchQty > 0) {
+                        $prod = Product::find($pid);
+                        $partialStockLines[] = [
+                            'product_id'   => (int) $pid,
+                            'variant_id'   => $it->variant_id ?? null,
+                            'branch_id'    => (int) $branchId,
+                            'warehouse_id' => $warehouseId,
+                            'qty_pieces'   => $dispatchQty,
+                            'product_name' => $prod?->item_name,
+                        ];
+                    }
+                }
+                StockGuardService::validateAvailabilityBatch($partialStockLines);
 
                 // Generate Invoice Number
                 $invoiceNo = null;
@@ -1578,7 +1557,6 @@ class SaleController extends Controller
 
                 // Process Sale Items, Partial Dispatch & Remaining Quantities
                 $dcItems = [];
-                $dispatchMap = $request->input('dispatch_qty', []);
 
                 foreach ($booking->items as $it) {
                     $pid = $it->product_id;
@@ -1609,47 +1587,16 @@ class SaleController extends Controller
                     $itemCode = $product?->item_code ?? '';
                     $unit = $product?->unit ?? 'Pcs';
 
-                    // 1. Stock Deduction ONLY for current dispatched quantity
+                    // 1. Stock Deduction ONLY for current dispatched quantity (strict non-negative guard)
                     if ($dispatchQty > 0) {
-                        // Deduct from WarehouseStock
-                        $whStock = WarehouseStock::lockForUpdate()
-                            ->where('product_id', $pid)
-                            ->where('branch_id', $branchId)
-                            ->where(function($q) use ($warehouseId) {
-                                if ($warehouseId) {
-                                    $q->where('warehouse_id', $warehouseId);
-                                } else {
-                                    $q->whereNull('warehouse_id')->orWhere('warehouse_id', 0);
-                                }
-                            })
-                            ->first();
-
-                        if (!$whStock) {
-                            $whStock = WarehouseStock::create([
-                                'product_id'   => $pid,
-                                'branch_id'    => $branchId,
-                                'warehouse_id' => $warehouseId,
-                                'quantity'     => 0,
-                            ]);
-                        }
-                        $whStock->quantity -= $dispatchQty;
-                        $whStock->save();
-
-                        // Deduct from overall Stock (branch level)
-                        $bStock = Stock::lockForUpdate()
-                            ->where('product_id', $pid)
-                            ->where('branch_id', $branchId)
-                            ->first();
-
-                        if (!$bStock) {
-                            $bStock = Stock::create([
-                                'product_id' => $pid,
-                                'branch_id'  => $branchId,
-                                'qty'        => 0,
-                            ]);
-                        }
-                        $bStock->qty -= $dispatchQty;
-                        $bStock->save();
+                        StockGuardService::validateAndDeduct(
+                            productId: (int) $pid,
+                            branchId: (int) $branchId,
+                            warehouseId: $warehouseId,
+                            qtyPieces: (float) $dispatchQty,
+                            variantId: $it->variant_id ?? null,
+                            productName: $productName
+                        );
 
                         // Track Stock Movement
                         StockMovement::create([
@@ -3082,31 +3029,78 @@ public function finddc($invoice)
             return back()->with('success', 'Booking saved successfully!');
         }
 
-        // Direct Sale (stock minus)
-        return DB::transaction(function () use ($request) {
-            // Determine branch: super-admin may select branch_id, otherwise use authenticated user's branch
-            if (Auth::check()) {
-                $user = Auth::user();
-                if ($user->hasRole('super admin')) {
-                    $branchId = (int) ($request->input('branch_id') ?? $user->branch_id ?? 1);
+        // Direct Sale (stock strictly validated & deducted atomically — no negative stock)
+        try {
+            return DB::transaction(function () use ($request) {
+                // Determine branch: super-admin may select branch_id, otherwise use authenticated user's branch
+                if (Auth::check()) {
+                    $user = Auth::user();
+                    if ($user->hasRole('super admin')) {
+                        $branchId = (int) ($request->input('branch_id') ?? $user->branch_id ?? 1);
+                    } else {
+                        $branchId = (int) ($user->branch_id ?? 1);
+                    }
                 } else {
-                    $branchId = (int) ($user->branch_id ?? 1);
+                    $branchId = (int) ($request->input('branch_id') ?? 1);
                 }
-            } else {
-                $branchId = (int) ($request->input('branch_id') ?? 1);
-            }
 
-            $branch = null;
-            if ($branchId) {
-                $branch = Branch::lockForUpdate()->find($branchId);
-            }
-            if (! $branch) {
-                $branch = Branch::lockForUpdate()->first();
-            }
+                $branch = null;
+                if ($branchId) {
+                    $branch = Branch::lockForUpdate()->find($branchId);
+                }
+                if (! $branch) {
+                    $branch = Branch::lockForUpdate()->first();
+                }
 
-            // Ensure counter exists and increment safely under transaction
-            $branch->invoice_counter = ((int) ($branch->invoice_counter ?? 0)) + 1;
-            $branch->save();
+                // Aggregate & validate non-negative stock availability BEFORE incrementing invoice counter or creating sale
+                $preProductsList = $request->product_id ?? $request->product_name ?? $request->warehouse_name ?? [];
+                if (!is_array($preProductsList)) {
+                    $preProductsList = [];
+                }
+                $preVariantIds = $request->input('variant_id') ?? [];
+                $preCheckLines = [];
+                foreach ($preProductsList as $pi => $pVal) {
+                    $rawPId = is_numeric($pVal) ? (int) $pVal : ($request->product_id[$pi] ?? $request->input("product_name.$pi") ?? null);
+                    if (!$rawPId) continue;
+                    $pId = (int) $rawPId;
+                    $vId = !empty($preVariantIds[$pi]) ? (int) $preVariantIds[$pi] : null;
+                    if (is_string($rawPId) && str_contains($rawPId, '_var_')) {
+                        [$pPart, $vPart] = explode('_var_', $rawPId);
+                        $pId = (int) $pPart;
+                        if (!$vId && !empty($vPart)) {
+                            $vId = (int) $vPart;
+                        }
+                    }
+                    $qtyVal = (float) ($request->sales_qty[$pi] ?? $request->qty[$pi] ?? $request->carton_qty[$pi] ?? $request->input("sales-qty.$pi", 0));
+                    if (!$pId || $qtyVal <= 0) continue;
+
+                    $rawLoc = null;
+                    if (is_array($request->warehouse_id) && isset($request->warehouse_id[$pi])) {
+                        $rawLoc = $request->warehouse_id[$pi];
+                    } elseif (is_array($request->warehouse_name) && isset($request->warehouse_name[$pi])) {
+                        $rawLoc = $request->warehouse_name[$pi];
+                    } else {
+                        $rawLoc = $request->input('warehouse_id') ?? $request->input('global_warehouse_id') ?? null;
+                    }
+                    $parsedLoc = StockGuardService::parseLocation($rawLoc, (int) ($branch->id ?? $branchId ?? 1));
+                    $sUnitPre = is_array($request->sale_unit ?? null) ? ($request->sale_unit[$pi] ?? null) : null;
+                    $prodPre = Product::find($pId);
+                    $piecesPre = Product::parseCartonQtyToPieces($qtyVal, (float) ($prodPre->piece_per_pack ?? 1), $sUnitPre);
+
+                    $preCheckLines[] = [
+                        'product_id'   => $pId,
+                        'variant_id'   => $vId,
+                        'branch_id'    => $parsedLoc['branch_id'],
+                        'warehouse_id' => $parsedLoc['warehouse_id'],
+                        'qty_pieces'   => $piecesPre,
+                        'product_name' => $prodPre?->item_name,
+                    ];
+                }
+                StockGuardService::validateAvailabilityBatch($preCheckLines);
+
+                // Ensure counter exists and increment safely under transaction
+                $branch->invoice_counter = ((int) ($branch->invoice_counter ?? 0)) + 1;
+                $branch->save();
 
             $invoiceNo = 'INV-' . str_pad($branch->invoice_counter, 4, '0', STR_PAD_LEFT);
             // Normalize customer id for direct sale as well
@@ -3284,56 +3278,15 @@ public function finddc($invoice)
                 $multiplier = (!$isPiece && $prod && $prod->piece_per_pack > 1) ? (float)$prod->piece_per_pack : 1;
                 $deductPieces = \App\Models\Product::parseCartonQtyToPieces($saleQty, (float)($prod->piece_per_pack ?? 1), $sUnit);
 
-                // Per-location warehouse stock (allow negative)
-                $wsQuery = WarehouseStock::where('product_id', $productId)
-                    ->where('branch_id', $itemBranch)
-                    ->when($vId, function($q) use ($vId) {
-                        $q->where('variant_id', $vId);
-                    }, function($q) {
-                        $q->whereNull('variant_id');
-                    });
-                if ($cleanWhId) {
-                    $wsQuery->where('warehouse_id', $cleanWhId);
-                } else {
-                    $wsQuery->whereNull('warehouse_id');
-                }
-                $ws = $wsQuery->first();
-
-                if ($ws) {
-                    $ws->quantity = ($ws->quantity ?? 0) - $deductPieces;
-                    $ws->save();
-                } else {
-                    WarehouseStock::create([
-                        'branch_id'    => $itemBranch,
-                        'warehouse_id' => $cleanWhId,
-                        'product_id'   => $productId,
-                        'variant_id'   => $vId,
-                        'quantity'     => -1 * $deductPieces,
-                    ]);
-                }
-
-                // Branch stock via Stock model (allow negative)
-                $stockRow = Stock::where('product_id', $productId)
-                    ->where('branch_id', $itemBranch)
-                    ->when($vId, function($q) use ($vId) {
-                        $q->where('variant_id', $vId);
-                    }, function($q) {
-                        $q->whereNull('variant_id');
-                    })
-                    ->first();
-
-                if ($stockRow) {
-                    $stockRow->qty = ($stockRow->qty ?? 0) - $deductPieces;
-                    $stockRow->save();
-                } else {
-                    Stock::create([
-                        'branch_id'    => $itemBranch,
-                        'product_id'   => $productId,
-                        'variant_id'   => $vId,
-                        'qty'          => -1 * $deductPieces,
-                        'reserved_qty' => 0,
-                    ]);
-                }
+                // Strictly deduct stock atomically (no negative stock allowed)
+                StockGuardService::validateAndDeduct(
+                    productId: (int) $productId,
+                    branchId: (int) $itemBranch,
+                    warehouseId: $cleanWhId,
+                    qtyPieces: (float) $deductPieces,
+                    variantId: $vId,
+                    productName: $prod?->item_name
+                );
 
                 // Record stock movement for the sale
                 DB::table('stock_movements')->insert([
@@ -3513,8 +3466,17 @@ public function finddc($invoice)
                 ]);
             }
 
-            return back()->with('success', 'Sale saved successfully!');
-        });
+                return back()->with('success', 'Sale saved successfully!');
+            });
+        } catch (InsufficientStockException $e) {
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+            }
+            return back()
+                ->with('error', $e->getMessage())
+                ->withErrors(['stock' => $e->getMessage()])
+                ->withInput();
+        }
     }
 
     /**
@@ -4790,9 +4752,19 @@ public function finddc($invoice)
             }
 
             // 4. Update account ledger entries if cash refund was issued & recalculate running balances
+            $retRef = $saleReturn->reference ?? '';
             $accEntries = DB::table('account_ledger_entries')
                 ->where('voucher_type', 'payment')
                 ->where('voucher_id', $saleReturn->id)
+                ->where(function ($q) use ($saleReturn, $retRef) {
+                    $q->where('voucher_no', 'RET-' . $saleReturn->id)
+                      ->orWhere('voucher_no', 'DSR-' . $saleReturn->id)
+                      ->orWhere('voucher_no', 'like', 'RET-%')
+                      ->orWhere('voucher_no', 'like', 'DSR-%');
+                    if (!empty($retRef)) {
+                        $q->orWhere('voucher_no', $retRef);
+                    }
+                })
                 ->get();
 
             $affectedAccountIds = [];
@@ -5449,67 +5421,18 @@ public function finddc($invoice)
                     }
                     SaleItem::create($itemData);
 
-                    // Deduct from warehouse_stocks (unified inventory table)
-                    // If cleanWarehouseId is null -> deduct from branch/shop stock (warehouse_id IS NULL)
-                    // If cleanWarehouseId is integer -> deduct from specific warehouse
-                    $whStockQuery = WarehouseStock::lockForUpdate()
-                        ->where('product_id', $pId)
-                        ->where('branch_id', $itemBranchId);
-
-                    if ($vId) {
-                        $whStockQuery->where('variant_id', $vId);
-                    } else {
-                        $whStockQuery->whereNull('variant_id');
-                    }
-
-                    if ($cleanWarehouseId) {
-                        $whStockQuery->where('warehouse_id', $cleanWarehouseId);
-                    } else {
-                        $whStockQuery->whereNull('warehouse_id');
-                    }
-
+                    // Strictly deduct from warehouse_stocks & branch stocks atomically (no negative stock)
                     $newProd = Product::find($pId);
-                    $isPiece = $sUnit && strtolower($sUnit) === 'pcs';
-                    $newMultiplier = (!$isPiece && $newProd && $newProd->piece_per_pack > 1) ? (float)$newProd->piece_per_pack : 1;
                     $deductPieces = \App\Models\Product::parseCartonQtyToPieces($qty, (float)($newProd->piece_per_pack ?? 1), $sUnit);
 
-                    $whStock = $whStockQuery->first();
-                    if ($whStock) {
-                        $whStock->quantity -= $deductPieces;
-                        $whStock->save();
-                    } else {
-                        WarehouseStock::create([
-                            'branch_id'    => $itemBranchId,
-                            'warehouse_id' => $cleanWarehouseId,
-                            'product_id'   => $pId,
-                            'variant_id'   => $vId,
-                            'quantity'     => -$deductPieces,
-                        ]);
-                    }
-
-                    // Deduct from main stock (branch-level overall)
-                    $mainStock = Stock::lockForUpdate()
-                        ->where('product_id', $pId)
-                        ->where('branch_id', $itemBranchId)
-                        ->when($vId, function($q) use ($vId) {
-                            $q->where('variant_id', $vId);
-                        }, function($q) {
-                            $q->whereNull('variant_id');
-                        })
-                        ->first();
-
-                    if ($mainStock) {
-                        $mainStock->qty -= $deductPieces;
-                        $mainStock->save();
-                    } else {
-                        Stock::create([
-                            'branch_id'    => $itemBranchId,
-                            'product_id'   => $pId,
-                            'variant_id'   => $vId,
-                            'qty'          => -$deductPieces,
-                            'reserved_qty' => 0,
-                        ]);
-                    }
+                    StockGuardService::validateAndDeduct(
+                        productId: (int) $pId,
+                        branchId: (int) $itemBranchId,
+                        warehouseId: $cleanWarehouseId,
+                        qtyPieces: (float) $deductPieces,
+                        variantId: $vId,
+                        productName: $newProd?->item_name
+                    );
                 }
 
                 /* ================= STEP 5: CUSTOMER LEDGER (DEFERRED TO STEP 7 AFTER RECEIPTS) ================= */
@@ -6846,17 +6769,36 @@ public function finddc($invoice)
                     $rv->delete();
                 }
 
-                AccountLedgerEntry::where(function ($q) use ($sale, $delRvIds, $saleBranchId) {
-                    $q->where(function ($q2) use ($sale, $saleBranchId) {
-                        $q2->where('voucher_no', $sale->invoice_no);
-                        if ($saleBranchId) {
-                            $q2->where('branch_id', $saleBranchId);
+                $delRvNos = $receipts->pluck('rvid')->filter()->toArray();
+                $delAleQuery = AccountLedgerEntry::where('voucher_type', 'receipt')
+                    ->where(function ($q) use ($sale, $delRvIds, $delRvNos, $saleBranchId) {
+                        $q->where(function ($q2) use ($sale, $saleBranchId) {
+                            $q2->where('voucher_no', $sale->invoice_no);
+                            if ($saleBranchId) {
+                                $q2->where('branch_id', $saleBranchId);
+                            }
+                        });
+                        if (!empty($delRvNos)) {
+                            $q->orWhereIn('voucher_no', $delRvNos);
+                        }
+                        if (!empty($delRvIds)) {
+                            $q->orWhere(function ($q3) use ($delRvIds, $sale, $delRvNos) {
+                                $q3->whereIn('voucher_id', $delRvIds)
+                                   ->where(function ($q4) use ($sale, $delRvNos) {
+                                       $q4->where('voucher_no', $sale->invoice_no)
+                                          ->orWhereIn('voucher_no', $delRvNos ?: [''])
+                                          ->orWhere('voucher_no', 'like', 'RVID-%')
+                                          ->orWhere('voucher_no', 'like', 'rvid%')
+                                          ->orWhereNull('voucher_no');
+                                   });
+                            });
                         }
                     });
-                    if (!empty($delRvIds)) {
-                        $q->orWhereIn('voucher_id', $delRvIds);
-                    }
-                })->delete();
+                $affectedAleAccIds = (clone $delAleQuery)->pluck('account_id')->unique()->filter()->toArray();
+                $delAleQuery->delete();
+                foreach ($affectedAleAccIds as $accId) {
+                    AccountLedgerEntry::recalculateRunningBalance((int)$accId);
+                }
 
                 BranchTransaction::where('reference_type', 'Sale')
                     ->where('reference_id', $sale->id)
@@ -7903,34 +7845,14 @@ public function finddc($invoice)
                             'user_delivery_qty' => $userDeliveryQty,
                         ]);
 
-                        // Validate user delivery qty doesn't exceed available
-                        if ($userDeliveryQty > $availableQty) {
-                            // Check if record exists without branch filter (diagnostic)
-                            $diagnosticStock = NULL;
-                            if ($locationType === 'warehouse') {
-                                $diagnosticStock = WarehouseStock::where('product_id', $item->product_id)
-                                    ->where('warehouse_id', $warehouseId)
-                                    ->first();
-                            }
-
-                            // ✅ If force_sale=1 is passed, allow negative stock instead of aborting
-                            $forceSale = (bool)($request->input('force_sale', 0));
-
-                            if (!$forceSale) {
-                                Log::error('Delivery quantity exceeds available stock', [
-                                    'product' => optional($item->product)->item_name,
-                                    'requested' => $userDeliveryQty,
-                                    'available' => $availableQty,
-                                ]);
-                                abort(422, "Delivery quantity ({$userDeliveryQty}) exceeds available stock ({$availableQty}) for: " . optional($item->product)->item_name);
-                            }
-
-                            // Force sale allowed — log and continue (stock will go negative)
-                            Log::warning('Force sale: allowing negative stock', [
-                                'product' => optional($item->product)->item_name,
+                        // Strictly enforce non-negative available stock (negative / force_sale disabled)
+                        if ($userDeliveryQty > $availableQty + 0.0001 || ($userDeliveryQty > 0 && $availableQty <= 0)) {
+                            Log::error('Delivery quantity exceeds available stock', [
+                                'product'   => optional($item->product)->item_name,
                                 'requested' => $userDeliveryQty,
                                 'available' => $availableQty,
                             ]);
+                            abort(422, "Delivery quantity ({$userDeliveryQty}) exceeds available stock ({$availableQty}) for: " . optional($item->product)->item_name . '. Negative stock is not allowed.');
                         }
 
                         // Calculate remainder: what's left after user's delivery choice

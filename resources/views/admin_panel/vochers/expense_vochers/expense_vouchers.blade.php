@@ -721,6 +721,9 @@ $(document).ready(function () {
 
     // ─── FORM SUBMIT VALIDATION ──────────────────────────────────────────────
     $('#expenseForm').on('submit', function () {
+        if ($(this).data('submitting')) {
+            return false;
+        }
         var partyTotal   = 0;
         var accountTotal = 0;
 
@@ -747,6 +750,8 @@ $(document).ready(function () {
             return false;
         }
 
+        $(this).data('submitting', true);
+        $(this).find('button[type="submit"]').prop('disabled', true).text('Saving...');
         return true;
     });
 

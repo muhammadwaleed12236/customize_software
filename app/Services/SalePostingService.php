@@ -103,89 +103,27 @@ class SalePostingService
             throw new \Exception("Product #{$posting->product_id} not found");
         }
 
-        $qty = $posting->qty;
+        $qty = (float) $posting->qty;
         $sourceType = $posting->source_type;
         $sourceId = $posting->source_id;
-        $branchId = $sale->branch_id;
+        $branchId = (int) ($sale->branch_id ?? 1);
+        $warehouseId = ($sourceType === 'warehouse') ? (int) $sourceId : null;
 
-        if ($sourceType === 'warehouse') {
-            // Deduct from warehouse_stocks
-            $warehouseStock = WarehouseStock::lockForUpdate()
-                ->where('product_id', $posting->product_id)
-                ->where('branch_id', $branchId)
-                ->where('warehouse_id', $sourceId)
-                ->first();
+        $deductResult = StockGuardService::validateAndDeduct(
+            productId: (int) $posting->product_id,
+            branchId: $branchId,
+            warehouseId: $warehouseId,
+            qtyPieces: $qty,
+            variantId: $posting->variant_id ?? null,
+            productName: $product->item_name ?? null
+        );
 
-            if (!$warehouseStock) {
-                $warehouseStock = WarehouseStock::create([
-                    'product_id'   => $posting->product_id,
-                    'branch_id'    => $branchId,
-                    'warehouse_id' => $sourceId,
-                    'quantity'     => 0,
-                ]);
-            }
-
-            $before = $warehouseStock->quantity ?? 0;
-            $warehouseStock->quantity = $before - $qty;
-            $warehouseStock->save();
-
-            Log::info('Deducted from warehouse_stocks', [
-                'product_id' => $posting->product_id,
-                'warehouse_id' => $sourceId,
-                'qty_before' => $before,
-                'qty_after' => $warehouseStock->quantity
-            ]);
-        } else {
-            // source_type = 'branch' → deduct from branch stock
-            $branchStock = WarehouseStock::lockForUpdate()
-                ->where('product_id', $posting->product_id)
-                ->where('branch_id', $branchId)
-                ->whereNull('warehouse_id')
-                ->first();
-
-            if (!$branchStock) {
-                $branchStock = WarehouseStock::create([
-                    'product_id'   => $posting->product_id,
-                    'branch_id'    => $branchId,
-                    'warehouse_id' => null,
-                    'quantity'     => 0,
-                ]);
-            }
-
-            $before = $branchStock->quantity ?? 0;
-            $branchStock->quantity = $before - $qty;
-            $branchStock->save();
-
-            Log::info('Deducted from branch stock', [
-                'product_id' => $posting->product_id,
-                'branch_id' => $branchId,
-                'qty_before' => $before,
-                'qty_after' => $branchStock->quantity
-            ]);
-        }
-
-        // Also deduct from main Stock table (branch-level overall)
-        $mainStock = Stock::lockForUpdate()
-            ->where('product_id', $posting->product_id)
-            ->where('branch_id', $branchId)
-            ->first();
-
-        if (!$mainStock) {
-            $mainStock = Stock::create([
-                'product_id' => $posting->product_id,
-                'branch_id'  => $branchId,
-                'qty'        => 0,
-            ]);
-        }
-
-        $before = $mainStock->qty ?? 0;
-        $mainStock->qty = $before - $qty;
-        $mainStock->save();
-
-        Log::info('Deducted from main stocks', [
-            'product_id' => $posting->product_id,
-            'qty_before' => $before,
-            'qty_after'  => $mainStock->qty
+        Log::info('SalePostingService deducted stock safely', [
+            'product_id'   => $posting->product_id,
+            'warehouse_id' => $warehouseId,
+            'branch_id'    => $branchId,
+            'qty_before'   => $deductResult['qty_before'],
+            'qty_after'    => $deductResult['qty_after'],
         ]);
 
         // Create stock movement for audit

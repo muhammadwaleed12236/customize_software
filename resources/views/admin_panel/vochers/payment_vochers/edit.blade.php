@@ -647,7 +647,9 @@ $(document).ready(function () {
     // Account Head change
     $(document).on('change', '.rowAccountHead', function () {
         var headId = $(this).val();
+        var branchId = $('#branch_id').val() || '';
         var $rowAccountSub = $(this).closest('tr').find('.rowAccountSub');
+        var prevVal = $rowAccountSub.val();
 
         if (!headId) {
             $rowAccountSub.html('<option value="">— Select Account —</option>');
@@ -659,10 +661,12 @@ $(document).ready(function () {
         $.ajax({
             url: "/get-accounts-by-head/" + headId,
             type: "GET",
+            data: { branch_id: branchId },
             success: function (data) {
                 var options = '<option value="">— Select Account —</option>';
                 $.each(data, function (index, item) {
-                    options += `<option value="${item.id}">${item.title}</option>`;
+                    var selected = (String(item.id) === String(prevVal)) ? 'selected' : '';
+                    options += `<option value="${item.id}" ${selected}>${item.title}</option>`;
                 });
                 $rowAccountSub.html(options);
             }
@@ -772,6 +776,9 @@ $(document).ready(function () {
 
     // ─── FORM SUBMIT VALIDATION ──────────────────────────────────────────────
     $('#paymentForm').on('submit', function () {
+        if ($(this).data('submitting')) {
+            return false;
+        }
         var partyTotal   = 0;
         var accountTotal = 0;
 
@@ -798,6 +805,8 @@ $(document).ready(function () {
             return false;
         }
 
+        $(this).data('submitting', true);
+        $(this).find('button[type="submit"]').prop('disabled', true).text('Updating...');
         return true;
     });
 
