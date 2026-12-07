@@ -295,5 +295,28 @@ class ProductProfilePricingTest extends TestCase
         $editView->assertSee('Pack Qty');
         $editView->assertSee('Unit/Pack');
         $editView->assertSee('Loose Pcs');
+
+        // Verify Opening Stock Index renders cleanly even when variant products with warehouse_stocks exist
+        $varId = DB::table('product_variants')->insertGetId([
+            'product_id'   => $prod->id,
+            'variant_name' => 'Black',
+            'color'        => 'Black',
+            'barcode'      => '10001-1',
+            'status'       => 1,
+            'created_at'   => now(),
+            'updated_at'   => now(),
+        ]);
+        DB::table('products')->where('id', $prod->id)->update(['has_variants' => 1]);
+        DB::table('warehouse_stocks')->insert([
+            'product_id'   => $prod->id,
+            'variant_id'   => $varId,
+            'branch_id'    => $this->branch->id,
+            'warehouse_id' => null,
+            'quantity'     => 5,
+            'created_at'   => now(),
+            'updated_at'   => now(),
+        ]);
+
+        $this->get('/opening-stocks')->assertOk();
     }
 }

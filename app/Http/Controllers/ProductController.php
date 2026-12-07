@@ -2141,6 +2141,7 @@ public function searchProductsForSalebypagination(Request $request)
         // Transform records — expand variant products into separate rows per variant
         $items = $products->flatMap(function ($product) use ($branchId, $openingMovements, $userBranchId, $status) {
             $pId = $product->id;
+            $movements = $openingMovements->get($pId, collect());
 
             // Target branch for this item
             $targetBranchId = ($branchId && $branchId !== 'all')
@@ -2230,7 +2231,6 @@ public function searchProductsForSalebypagination(Request $request)
             }
 
             // Standard product (no variants)
-            $movements = $openingMovements->get($pId, collect());
             $movOpening = $movements->where('type', 'in')->sum('qty');
             if ($movements->isNotEmpty() && $movOpening > 0) {
                 $openingQty = (float) $movOpening;
