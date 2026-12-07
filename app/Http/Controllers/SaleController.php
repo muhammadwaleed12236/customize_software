@@ -255,13 +255,15 @@ class SaleController extends Controller
                             }
                         }
 
+                        $resolvedRetailPrice = $this->resolveSaleRetailPrice($pId, $vId, $sUnit, (float) ($retailPrices[$i] ?? 0));
+
                         $items[] = (object) [
                             'product_id'       => $pId,
                             'variant_id'       => $vId,
                             'watt'             => (float) (is_array($watts) ? ($watts[$i] ?? 0) : 0),
                             'sales_qty'        => $qty,
                             'sale_unit'        => $sUnit,
-                            'retail_price'     => (float) ($retailPrices[$i] ?? 0),
+                            'retail_price'     => $resolvedRetailPrice,
                             'discount_percent' => (float) ($discPercents[$i] ?? 0),
                             'discount_amount'  => (float) ($discAmounts[$i] ?? 0),
                             'amount'           => (float) ($salesAmounts[$i] ?? 0),
@@ -8193,5 +8195,45 @@ public function finddc($invoice)
                 'message' => 'Error fetching movement details: ' . $e->getMessage()
             ], 500);
         }
+    }
+
+    /**
+     * Non-admin roles cannot change product retail price during sale; enforce Product Profile price.
+     */
+    private function resolveSaleRetailPrice(int $productId, ?int $variantId, ?string $saleUnit, float $submittedPrice): float
+    {
+        $user = Auth::user();
+        if ($user && $user->hasRole(['super admin', 'admin'])) {
+            return $submittedPrice;
+        }
+        if (!$productId) {
+            return $submittedPrice;
+        }
+
+        $product = Product::find($productId);
+        if (!$product) {
+            return $submittedPrice;
+        }
+
+        $basePrice = 0.0;
+        if ($variantId) {
+            $variant = \App\Models\ProductVariant::find($variantId);
+            if ($variant && (float)$variant->retail_price > 0) {
+                $basePrice = (float)$variant->retail_price;
+            }
+        }
+        if ($basePrice <= 0 && (float)$product->price > 0) {
+            $basePrice = (float)$product->price;
+        }
+        if ($basePrice <= 0) {
+            return $submittedPrice;
+        }
+
+        $ppp = (float)($product->piece_per_pack ?? 1);
+        if ($saleUnit === 'pcs' && $ppp > 1) {
+            return round($basePrice / $ppp, 2);
+        }
+
+        return $basePrice;
     }
 }

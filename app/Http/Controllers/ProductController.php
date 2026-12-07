@@ -1152,10 +1152,11 @@ public function searchProductsForSalebypagination(Request $request)
         $nextBarcode = '100' . str_pad($maxId + 1, 5, '0', STR_PAD_LEFT);
         $nextItemCode = 'ITEM-' . str_pad($maxId + 1, 4, '0', STR_PAD_LEFT);
         $productSettings = \App\Models\ProductSetting::getSettings();
+        $canManagePrices = $this->canManagePrices();
         
         return view('admin_panel.product.create', compact(
             'categories', 'units', 'brands', 'types', 'branches', 'warehouses',
-            'isSuperAdmin', 'user', 'nextBarcode', 'nextItemCode', 'productSettings'
+            'isSuperAdmin', 'canManagePrices', 'user', 'nextBarcode', 'nextItemCode', 'productSettings'
         ));
     }
 
@@ -1292,6 +1293,10 @@ public function searchProductsForSalebypagination(Request $request)
 
             // ✅ PHASE 1: Create product form basic profile only
             // SKIP: opening_stock, prices, warehouse_assignments
+            $canManagePrices = $this->canManagePrices();
+            $wholesalePrice = $canManagePrices ? (float) ($request->input('wholesale_price', 0) ?: 0) : 0;
+            $retailPrice    = $canManagePrices ? (float) ($request->input('price', $request->input('retail_price', 0)) ?: 0) : 0;
+
             $product = Product::create([
                 'branch_id'       => $branchId,
                 'creater_id'      => $userId,
@@ -1305,8 +1310,8 @@ public function searchProductsForSalebypagination(Request $request)
                 'unit_id'         => $request->unit,
                 'tracking_type'   => $request->input('tracking_type', 'standard'),
                 'brand_id'        => $request->brand_id,
-                'wholesale_price' => 0,              // ← PHASE 2
-                'price'           => 0,              // ← PHASE 2
+                'wholesale_price' => $wholesalePrice,
+                'price'           => $retailPrice,
                 'alert_quantity'  => 0,              // ← PHASE 2
                 'model'           => $request->model,
                 'hs_code'         => $request->filled('hs_code') ? $request->hs_code : null,
@@ -1342,8 +1347,8 @@ public function searchProductsForSalebypagination(Request $request)
                             'color'           => $vColor ?: $vName,
                             'size'            => !empty($v['size']) ? trim($v['size']) : null,
                             'barcode'         => $vBarcode,
-                            'wholesale_price' => isset($v['wholesale_price']) && is_numeric($v['wholesale_price']) ? (float)$v['wholesale_price'] : 0,
-                            'retail_price'    => isset($v['retail_price']) && is_numeric($v['retail_price']) ? (float)$v['retail_price'] : 0,
+                            'wholesale_price' => ($canManagePrices && isset($v['wholesale_price']) && is_numeric($v['wholesale_price'])) ? (float)$v['wholesale_price'] : $wholesalePrice,
+                            'retail_price'    => ($canManagePrices && isset($v['retail_price']) && is_numeric($v['retail_price'])) ? (float)$v['retail_price'] : $retailPrice,
                             'alert_quantity'  => isset($v['alert_quantity']) && is_numeric($v['alert_quantity']) ? (int)$v['alert_quantity'] : 0,
                             'status'          => 1,
                         ]);
@@ -1625,9 +1630,15 @@ public function searchProductsForSalebypagination(Request $request)
             $imagePath = $imageName;
         }
 
-        DB::transaction(function () use ($request, $product, $id, $userId, $imagePath, $targetBranchId) {
-            $wholesalePrice = $request->has('wholesale_price') ? (float) $request->wholesale_price : (float) ($product->wholesale_price ?? 0);
-            $retailPrice    = ($request->has('price') || $request->has('retail_price')) ? (float) ($request->price ?? $request->retail_price) : (float) ($product->price ?? 0);
+        $canManagePrices = $this->canManagePrices();
+
+        DB::transaction(function () use ($request, $product, $id, $userId, $imagePath, $targetBranchId, $canManagePrices) {
+            $wholesalePrice = ($canManagePrices && $request->has('wholesale_price'))
+                ? (float) ($request->wholesale_price ?? 0)
+                : (float) ($product->wholesale_price ?? 0);
+            $retailPrice    = ($canManagePrices && ($request->has('price') || $request->has('retail_price')))
+                ? (float) ($request->price ?? $request->retail_price ?? 0)
+                : (float) ($product->price ?? 0);
             $alertQty       = $request->has('alert_quantity') ? (float) $request->alert_quantity : (float) ($product->alert_quantity ?? 0);
 
             $updateData = [
@@ -1700,6 +1711,14 @@ public function searchProductsForSalebypagination(Request $request)
                     if ($vColor === '' && $vName === '') continue;
 
                     $vId = !empty($v['id']) ? (int)$v['id'] : null;
+                    $existing = ($vId) ? \App\Models\ProductVariant::where('id', $vId)->where('product_id', $id)->first() : null;
+                    $vWholesale = $canManagePrices
+                        ? (isset($v['wholesale_price']) && is_numeric($v['wholesale_price']) ? (float)$v['wholesale_price'] : $wholesalePrice)
+                        : ($existing ? (float)$existing->wholesale_price : (float)$product->wholesale_price);
+                    $vRetail = $canManagePrices
+                        ? (isset($v['retail_price']) && is_numeric($v['retail_price']) ? (float)$v['retail_price'] : $retailPrice)
+                        : ($existing ? (float)$existing->retail_price : (float)$product->price);
+
                     $vData = [
                         'product_id'      => $id,
                         'variant_name'    => $vName ?: $vColor,
@@ -1707,13 +1726,13 @@ public function searchProductsForSalebypagination(Request $request)
                         'color'           => $vColor ?: $vName,
                         'size'            => !empty($v['size']) ? trim($v['size']) : null,
                         'barcode'         => !empty($v['barcode']) ? trim($v['barcode']) : ($product->barcode_path . '-' . ($idx + 1)),
-                        'wholesale_price' => isset($v['wholesale_price']) && is_numeric($v['wholesale_price']) ? (float)$v['wholesale_price'] : 0,
-                        'retail_price'    => isset($v['retail_price']) && is_numeric($v['retail_price']) ? (float)$v['retail_price'] : 0,
+                        'wholesale_price' => $vWholesale,
+                        'retail_price'    => $vRetail,
                         'alert_quantity'  => isset($v['alert_quantity']) && is_numeric($v['alert_quantity']) ? (int)$v['alert_quantity'] : 0,
                         'status'          => 1,
                     ];
 
-                    if ($vId && $existing = \App\Models\ProductVariant::where('id', $vId)->where('product_id', $id)->first()) {
+                    if ($existing) {
                         $existing->update($vData);
                         $keptIds[] = $existing->id;
                     } else {
@@ -1842,8 +1861,9 @@ public function searchProductsForSalebypagination(Request $request)
         $types         = \App\Models\ProductType::all();
 
         $productSettings = \App\Models\ProductSetting::getSettings();
+        $canManagePrices = $this->canManagePrices();
 
-        return view('admin_panel.product.edit', compact('product', 'categories', 'subcategories', 'brands', 'units', 'types', 'branches', 'isSuperAdmin', 'user', 'productSettings'));
+        return view('admin_panel.product.edit', compact('product', 'categories', 'subcategories', 'brands', 'units', 'types', 'branches', 'isSuperAdmin', 'canManagePrices', 'user', 'productSettings'));
     }
 
     // ===== Barcode view =====
@@ -2562,17 +2582,7 @@ public function searchProductsForSalebypagination(Request $request)
                         $grouped[$productId]['alloc_items'][] = $a;
                     }
 
-                    // Update variant-specific pricing if variant selected
-                    if ($rowVariantId) {
-                        $vWholesale = (float) ($row['wholesale_price'] ?? 0);
-                        $vRetail    = (float) ($row['retail_price'] ?? 0);
-                        if ($vWholesale > 0 || $vRetail > 0) {
-                            \App\Models\ProductVariant::where('id', $rowVariantId)->where('product_id', $productId)->update([
-                                'wholesale_price' => $vWholesale,
-                                'retail_price'    => $vRetail,
-                            ]);
-                        }
-                    }
+                    // Variant-specific pricing is managed in Product Profile by Admin, not in Opening Stock.
                 }
 
                 foreach ($grouped as $productId => $group) {
@@ -2613,10 +2623,8 @@ public function searchProductsForSalebypagination(Request $request)
                     }
                     $delta = $openingPieces - $oldOpeningQty;
 
-                    // Update prices & alert (initial_stock stored in base pieces)
+                    // Prices are managed exclusively in Product Profile by Admin; Opening Stock only manages stock & alert qty
                     $product->update([
-                        'wholesale_price'   => $wholesale > 0 ? $wholesale : $product->wholesale_price,
-                        'price'             => $retail > 0 ? $retail : $product->price,
                         'alert_quantity'    => $alertQty,
                         'initial_stock'     => $openingPieces,
                         'completion_status' => 'complete',
@@ -3040,27 +3048,17 @@ public function searchProductsForSalebypagination(Request $request)
         $delta = $newPieces - $oldOpeningQty;
 
         DB::transaction(function () use ($product, $id, $branchId, $variantId, $delta, $newPieces, $alertQty, $wholesale, $retail, $allocData, $multiplier, $stockDateTime) {
-            // Update product master record
+            // Prices are managed exclusively in Product Profile by Admin; Opening Stock only updates stock & alert qty
             $productUpdates = [
                 'alert_quantity'    => $alertQty,
                 'completion_status' => 'complete',
                 'updated_at'        => $stockDateTime,
             ];
             if (!$variantId) {
-                $productUpdates['wholesale_price'] = $wholesale;
-                $productUpdates['price']           = $retail;
-                $productUpdates['initial_stock']   = $newPieces;
+                $productUpdates['initial_stock'] = $newPieces;
             }
             $product->update($productUpdates);
             DB::table('products')->where('id', $id)->update(['updated_at' => $stockDateTime]);
-
-            // Update variant-specific pricing if variant selected
-            if ($variantId) {
-                \App\Models\ProductVariant::where('id', $variantId)->where('product_id', $id)->update([
-                    'wholesale_price' => $wholesale,
-                    'retail_price'    => $retail,
-                ]);
-            }
 
             // Adjust branch stock by delta (preserves previous purchases and sales)
             $varTotals = [];
@@ -3814,5 +3812,14 @@ public function searchProductsForSalebypagination(Request $request)
             }
             return back()->with('error', 'Delete failed: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Only admin / super admin roles can add or update product wholesale & retail prices.
+     */
+    private function canManagePrices(): bool
+    {
+        $user = Auth::user();
+        return $user && $user->hasRole(['super admin', 'admin']);
     }
 }

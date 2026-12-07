@@ -94,37 +94,93 @@ class VoucherService
             return array_values(array_unique(array_filter($affectedVendorIds)));
         }
 
-        // Legacy Purchase PV fallback: match by Purchase invoice_no in remarks
-        if (!empty($voucher->remarks) && preg_match('/Purchase\s+(?:Invoice|Inv\s*#?):\s*([A-Za-z0-9\-]+)/i', (string)$voucher->remarks, $m)) {
-            $invoiceNo = trim($m[1]);
-            $purchase = \App\Models\Purchase::where('invoice_no', $invoiceNo)->first();
-            if ($purchase && $purchase->vendor_id) {
-                $candidates = VendorLedger::where('vendor_id', $purchase->vendor_id)
-                    ->where('reference_id', (string)$purchase->id)
-                    ->where('transaction_type', 'payment')
-                    ->get();
+        // Legacy Purchase PV fallback: match by Purchase invoice_no in remarks/reference_no (branch-aware)
+        $purchase = self::findLinkedPurchaseForVoucher($voucher);
+        if ($purchase && $purchase->vendor_id) {
+            $candidates = VendorLedger::where('vendor_id', $purchase->vendor_id)
+                ->where('reference_id', (string)$purchase->id)
+                ->where('transaction_type', 'payment')
+                ->get();
 
-                $pvTotal = (float)$voucher->total_amount;
-                $candSum = (float)$candidates->sum('debit_amount');
+            $pvTotal = (float)$voucher->total_amount;
+            $candSum = (float)$candidates->sum('debit_amount');
 
-                if ($candidates->isNotEmpty() && abs($candSum - $pvTotal) <= 0.05) {
-                    foreach ($candidates as $vl) {
+            if ($candidates->isNotEmpty() && abs($candSum - $pvTotal) <= 0.05) {
+                foreach ($candidates as $vl) {
+                    $affectedVendorIds[] = (int)$vl->vendor_id;
+                    $vl->delete();
+                }
+            } else {
+                foreach ($candidates as $vl) {
+                    if (abs((float)$vl->debit_amount - $pvTotal) <= 0.05) {
                         $affectedVendorIds[] = (int)$vl->vendor_id;
                         $vl->delete();
-                    }
-                } else {
-                    foreach ($candidates as $vl) {
-                        if (abs((float)$vl->debit_amount - $pvTotal) <= 0.05) {
-                            $affectedVendorIds[] = (int)$vl->vendor_id;
-                            $vl->delete();
-                            break;
-                        }
+                        break;
                     }
                 }
             }
         }
 
         return array_values(array_unique(array_filter(array_merge($affectedVendorIds, $fallbackVendorIds))));
+    }
+
+    /**
+     * Find a non-deleted Purchase linked to a PaymentVoucher via remarks or reference_no.
+     */
+    private static function findLinkedPurchaseForVoucher(PaymentVoucher $voucher): ?\App\Models\Purchase
+    {
+        $invoiceNo = null;
+        if (!empty($voucher->remarks) && preg_match('/Purchase\s+(?:Invoice|Inv\s*#?):\s*([A-Za-z0-9\-]+)/i', (string)$voucher->remarks, $m)) {
+            $invoiceNo = trim($m[1]);
+        }
+
+        if (!$invoiceNo) {
+            foreach (self::safeDecodeArray($voucher->reference_no) as $ref) {
+                $refStr = trim((string)$ref);
+                if (preg_match('/^P-INV-[A-Za-z0-9\-]+$/i', $refStr)) {
+                    $invoiceNo = $refStr;
+                    break;
+                }
+            }
+        }
+
+        if (!$invoiceNo) {
+            return null;
+        }
+
+        $branchId = (int)($voucher->branch_id ?? 0);
+        if ($branchId > 0) {
+            $scoped = \App\Models\Purchase::whereNull('deleted_at')
+                ->where('branch_id', $branchId)
+                ->where('invoice_no', $invoiceNo)
+                ->first();
+            if ($scoped) {
+                return $scoped;
+            }
+        }
+
+        return \App\Models\Purchase::whereNull('deleted_at')
+            ->where('invoice_no', $invoiceNo)
+            ->first();
+    }
+
+    /**
+     * Keep linked Purchase paid_amount / due_amount in sync when its PaymentVoucher is voided or unvoided.
+     */
+    private static function syncLinkedPurchaseOnVoucherChange(PaymentVoucher $voucher, float $amountDelta): void
+    {
+        $purchase = self::findLinkedPurchaseForVoucher($voucher);
+        if (!$purchase) {
+            return;
+        }
+
+        $netAmount = (float)$purchase->net_amount;
+        $newPaid = max(0.0, min($netAmount, (float)$purchase->paid_amount + $amountDelta));
+        $newDue  = max(0.0, $netAmount - $newPaid);
+
+        $purchase->paid_amount = $newPaid;
+        $purchase->due_amount  = $newDue;
+        $purchase->save();
     }
 
     /* =========================================================================
@@ -582,8 +638,9 @@ class VoucherService
                 AccountLedgerEntry::recalculateRunningBalance($accId);
             }
 
-            // 3. Mark Voucher Status
+            // 3. Mark Voucher Status & sync linked Purchase if voiding
             if ($isVoid) {
+                self::syncLinkedPurchaseOnVoucherChange($voucher, -$totalAmount);
                 $voucher->processed = 0;
                 $voucher->status    = 'voided';
                 $voucher->save();
@@ -979,7 +1036,8 @@ class VoucherService
                 return false;
             }
 
-            // 3. Restore voucher status to active and processed
+            // 3. Restore voucher status to active and processed, and restore linked Purchase paid/due
+            self::syncLinkedPurchaseOnVoucherChange($voucher, (float)$voucher->total_amount);
             $voucher->processed = 1;
             $voucher->status    = 'active';
             $voucher->save();

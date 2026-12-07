@@ -738,7 +738,8 @@ class VoucherController extends Controller
             }
 
             DB::commit();
-            return redirect()->route('recepit-vochers')->with('success', "Receipt Voucher #$rvid saved successfully!");
+            $backdateNote = $this->formatBackdateNotice($request->receipt_date);
+            return redirect()->route('recepit-vochers')->with('success', "Receipt Voucher #$rvid saved successfully!" . $backdateNote);
         } catch (\Exception $e) {
             DB::rollBack();
             \Illuminate\Support\Facades\Log::error("Receipt Voucher Store Error: " . $e->getMessage());
@@ -1181,7 +1182,8 @@ class VoucherController extends Controller
             }
 
             DB::commit();
-            return redirect()->route('Payment-vochers')->with('success', 'Payment Voucher saved successfully!');
+            $backdateNote = $this->formatBackdateNotice($request->receipt_date);
+            return redirect()->route('Payment-vochers')->with('success', 'Payment Voucher saved successfully!' . $backdateNote);
         } catch (\Exception $e) {
             DB::rollBack();
             \Illuminate\Support\Facades\Log::error("Payment Voucher Store Error: " . $e->getMessage());
@@ -1700,7 +1702,8 @@ class VoucherController extends Controller
             }
 
             DB::commit();
-            return redirect()->route('expense-vochers')->with('success', 'Expense Voucher saved successfully!');
+            $backdateNote = $this->formatBackdateNotice($request->entry_date);
+            return redirect()->route('expense-vochers')->with('success', 'Expense Voucher saved successfully!' . $backdateNote);
         } catch (\Exception $e) {
             DB::rollBack();
             \Illuminate\Support\Facades\Log::error("Expense Voucher Store Error: " . $e->getMessage());
@@ -2489,6 +2492,21 @@ class VoucherController extends Controller
         }
 
         return response()->json([]);
+    }
+
+    /**
+     * Build a clear notice when a voucher is saved with a backdated date.
+     */
+    private function formatBackdateNotice(?string $dateValue): string
+    {
+        if (empty($dateValue)) {
+            return '';
+        }
+        $ymd = \Carbon\Carbon::parse($dateValue)->toDateString();
+        if ($ymd < now()->toDateString()) {
+            return " (Backdated: {$ymd} — ledger mein yeh {$ymd} ki date mein show hoga)";
+        }
+        return '';
     }
 }
 

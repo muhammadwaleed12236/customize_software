@@ -257,12 +257,14 @@
                 border-bottom: 3px solid var(--brand-primary) !important;
             }
 
-            .nav-bottom.header-toggled {
+            .nav-bottom.header-toggled,
+            .nav-bottom.show {
                 display: block !important;
                 visibility: visible !important;
                 opacity: 1 !important;
                 max-height: calc(100vh - 65px) !important;
                 overflow-y: auto !important;
+                -webkit-overflow-scrolling: touch;
             }
 
             .nav-bottom .container {
@@ -725,8 +727,8 @@
                         </ul>
 
                         {{-- Mobile hamburger --}}
-                        <button class="navbar-toggler align-self-center d-lg-none" type="button" id="mobileNavToggler" style="border:none; background:rgba(255,255,255,0.12); border-radius:6px; padding:6px 10px; cursor:pointer;">
-                            <span class="feather ft-menu text-white" style="font-size: 18px; display: flex; align-items: center;"></span>
+                        <button class="navbar-toggler align-self-center d-lg-none" type="button" id="mobileNavToggler" aria-label="Toggle navigation" aria-expanded="false" style="border:none; background:rgba(255,255,255,0.12); border-radius:6px; padding:6px 10px; cursor:pointer;">
+                            <span class="feather ft-menu text-white" style="font-size: 18px; display: flex; align-items: center; pointer-events: none;"></span>
                         </button>
                     </div>
                 </div>
@@ -1220,7 +1222,7 @@
     <script src="{{ asset('assets/js/home.js') }}"></script>
 
     <!-- Main Js -->
-    <script src="{{ asset('assets/js/main.js') }}"></script>
+    <script src="{{ asset('assets/js/main.js') }}?v={{ @filemtime(public_path('assets/js/main.js')) ?: '2' }}"></script>
 
     <!-- Select2 JS -->
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
@@ -1243,28 +1245,43 @@
     <!-- Navbar Navigation Logic (Mobile Drawer + Accordion Submenus + Desktop Hover) -->
     <script>
     $(document).ready(function() {
-        // 1. Mobile Hamburger Toggle (stopImmediatePropagation to prevent double-toggling from theme scripts)
-        $(document).on('click', '#mobileNavToggler, .rt_nav_header .navbar-toggler', function(e) {
+        // Remove any prior/third-party click handlers on toggler & nav-item elements
+        $('#mobileNavToggler, .navbar-toggler, .page-navigation > .nav-item').off('click');
+
+        // 1. Mobile Hamburger Toggle
+        $(document).off('click', '#mobileNavToggler, .rt_nav_header .navbar-toggler').on('click', '#mobileNavToggler, .rt_nav_header .navbar-toggler', function(e) {
             e.preventDefault();
-            e.stopImmediatePropagation();
-            $('.nav-bottom').toggleClass('header-toggled show');
+            e.stopPropagation();
+
+            var $navBottom = $('.nav-bottom');
+            var $toggler = $('#mobileNavToggler');
+            var isOpen = $navBottom.hasClass('header-toggled') || $navBottom.hasClass('show');
+
+            if (isOpen) {
+                $navBottom.removeClass('header-toggled show');
+                $toggler.removeClass('active').attr('aria-expanded', 'false');
+            } else {
+                $navBottom.addClass('header-toggled show');
+                $toggler.addClass('active').attr('aria-expanded', 'true');
+            }
         });
 
         // 2. Profile Dropdown Fallback Toggle
-        $(document).on('click', '#profileDropdown', function(e) {
+        $(document).off('click', '#profileDropdown').on('click', '#profileDropdown', function(e) {
             e.preventDefault();
-            e.stopImmediatePropagation();
+            e.stopPropagation();
             $(this).next('.dropdown-menu').toggleClass('show');
         });
 
         // 3. Close drawer & dropdowns when clicking outside
-        $(document).on('click touchstart', function(e) {
+        $(document).on('click', function(e) {
             if (!$(e.target).closest('.nav-profile').length) {
                 $('.nav-profile .dropdown-menu').removeClass('show');
             }
             if ($(window).width() <= 991) {
                 if (!$(e.target).closest('.rt_nav_header').length) {
-                    $('.nav-bottom').removeClass('header-toggled');
+                    $('.nav-bottom').removeClass('header-toggled show');
+                    $('#mobileNavToggler').removeClass('active').attr('aria-expanded', 'false');
                 }
             }
         });
@@ -1280,10 +1297,12 @@
                     e.preventDefault();
                     e.stopPropagation();
 
-                    var isCurrentlyOpen = $item.hasClass('open-mobile');
+                    var isCurrentlyOpen = $item.hasClass('open-mobile') || $item.hasClass('show-submenu') || $item.hasClass('show');
 
                     // Close other submenus
-                    $('.nav.page-navigation > .nav-item').not($item).removeClass('open-mobile show-submenu show').children('.submenu').stop(true, true).slideUp(150);
+                    $('.nav.page-navigation > .nav-item').not($item)
+                        .removeClass('open-mobile show-submenu show')
+                        .children('.submenu').stop(true, true).slideUp(150);
 
                     // Toggle clicked submenu
                     if (isCurrentlyOpen) {
@@ -1297,7 +1316,15 @@
             }
         });
 
-        // 5. Desktop Hover Logic
+        // 5. Close drawer when a navigation link is clicked on mobile
+        $(document).on('click', '.nav.page-navigation .submenu a, .nav.page-navigation > .nav-item:not(:has(.submenu)) > a', function() {
+            if ($(window).width() <= 991) {
+                $('.nav-bottom').removeClass('header-toggled show');
+                $('#mobileNavToggler').removeClass('active').attr('aria-expanded', 'false');
+            }
+        });
+
+        // 6. Desktop Hover Logic
         var $navItems = $('.nav.page-navigation > .nav-item');
         $navItems.on('mouseenter', function() {
             if ($(window).width() > 991) {
@@ -1309,6 +1336,16 @@
         $('.nav-bottom').on('mouseleave', function() {
             if ($(window).width() > 991) {
                 $navItems.removeClass('show show-submenu').find('.submenu').hide();
+            }
+        });
+
+        // 7. Reset inline styles on window resize across breakpoint
+        $(window).on('resize', function() {
+            if ($(window).width() > 991) {
+                $('.nav-bottom').removeClass('header-toggled show');
+                $('#mobileNavToggler').removeClass('active').attr('aria-expanded', 'false');
+                $('.nav.page-navigation > .nav-item').removeClass('open-mobile show-submenu show');
+                $('.nav.page-navigation .submenu').css('display', '');
             }
         });
     });

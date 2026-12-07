@@ -300,7 +300,12 @@
                                             {{ $item->branch->name ?? $item->branch_name ?? 'Branch #' . $item->branch_id }}
                                         </span>
                                     </td>
-                                    <td>{{ $item->receipt_date }}</td>
+                                    <td>
+                                        {{ $item->receipt_date }}
+                                        @if(!empty($item->receipt_date) && !empty($item->entry_date) && substr((string)$item->receipt_date, 0, 10) < substr((string)$item->entry_date, 0, 10))
+                                            <span class="badge bg-warning text-dark" style="font-size: 10px;">Backdated</span>
+                                        @endif
+                                    </td>
                                     <td>{{ $item->entry_date }}</td>
                                     <td><span class="badge bg-secondary text-white">{{ $item->type_label }}</span></td>
                                     <td><strong>{{ $item->party_name }}</strong></td>

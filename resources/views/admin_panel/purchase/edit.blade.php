@@ -624,9 +624,27 @@
             </div>
         @endif
 
+        @if($errors->any())
+            <div class="alert alert-danger alert-dismissible fade show py-1 px-2 mb-1" role="alert" style="font-size:0.78rem;">
+                <i class="fas fa-exclamation-triangle me-1"></i>
+                @foreach($errors->all() as $err)
+                    <div>{{ $err }}</div>
+                @endforeach
+                <button type="button" class="btn-close py-1" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        @endif
+
         <form action="{{ route('purchase.update', $purchase->id) }}" method="POST" id="purchaseForm" autocomplete="off">
             @csrf
             @method('PUT')
+            @if(session('duplicate_warning'))
+                <div class="alert alert-warning py-1 px-2 mb-2 d-flex align-items-center justify-content-between" style="font-size:0.78rem;">
+                    <span><i class="fas fa-copy me-1"></i>{{ session('duplicate_warning') }}</span>
+                    <label class="ms-2 mb-0 fw-bold text-nowrap">
+                        <input type="checkbox" name="confirm_duplicate" value="1" class="form-check-input me-1"> Confirm Duplicate Bill
+                    </label>
+                </div>
+            @endif
             <input type="hidden" name="purchase_type" value="{{ $purchase->purchase_type ?? 'local' }}">
             <input type="hidden" name="_vendor_mode" id="vendorModeInput" value="{{ ($purchase->vendor_id || $purchase->customer_id) ? 'vendor' : 'local' }}">
             <input type="hidden" name="party_type" id="partyTypeInput" value="{{ $purchase->party_type ?? ($purchase->customer_id ? 'customer' : 'vendor') }}">
@@ -929,7 +947,7 @@
                                         </td>
 
                                         <td class="col-price-p">
-                                            <input type="number" step="0.01" min="0" name="price[]" class="form-control price-input text-end fw-bold" value="{{ $item->price }}" required placeholder="0.00" style="font-size: 0.85rem;">
+                                            <input type="number" step="0.01" min="0" name="price[]" class="form-control price-input text-end fw-bold {{ !($canManagePrices ?? false) ? 'input-readonly' : '' }}" value="{{ $item->price }}" required placeholder="0.00" style="font-size: 0.85rem;" {{ !($canManagePrices ?? false) ? 'readonly' : '' }}>
                                         </td>
 
                                         <td class="col-disc">

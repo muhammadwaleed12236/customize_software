@@ -888,8 +888,6 @@
                             <th style="width: 40px; text-align: center;">#</th>
                             <th style="width: 250px;">Location / Warehouse <span class="text-danger">*</span></th>
                             <th style="width: 170px;">Allocated Qty</th>
-                            <th style="width: 150px;">Wholesale Price (PKR)</th>
-                            <th style="width: 150px;">Retail Price (PKR)</th>
                             <th style="width: 110px;">Alert Qty</th>
                             <th style="width: 140px;">Opening Qty</th>
                             <th style="width: 90px; text-align: center;">Status</th>
@@ -952,18 +950,6 @@
                                         @endif
                                     </td>
                                     @if($index === 0)
-                                        <td rowspan="1" class="shared-field-wholesale">
-                                            <div class="tbl-input-group">
-                                                <input type="number" step="0.01" min="0" id="wholesale_price" name="wholesale_price" class="text-end" value="{{ (float)($product->wholesale_price ?? 0) > 0 ? (float)$product->wholesale_price : '' }}" placeholder="0" oninput="checkPriceWarning()">
-                                                <span class="tbl-addon">PKR</span>
-                                            </div>
-                                        </td>
-                                        <td rowspan="1" class="shared-field-retail">
-                                            <div class="tbl-input-group">
-                                                <input type="number" step="0.01" min="0" id="retail_price" name="retail_price" class="text-end" value="{{ (float)($product->price ?? 0) > 0 ? (float)$product->price : '' }}" placeholder="0" oninput="checkPriceWarning()">
-                                                <span class="tbl-addon">PKR</span>
-                                            </div>
-                                        </td>
                                         <td rowspan="1" class="shared-field-alert">
                                             <input type="number" step="0.01" min="0" id="alert_qty" name="alert_qty" class="tbl-input-clean text-center" value="{{ (float)($product->alert_quantity ?? 0) > 0 ? (float)$product->alert_quantity : '' }}" placeholder="0" oninput="updateSummaryCards()">
                                         </td>
@@ -1028,18 +1014,6 @@
                                             <input type="hidden" class="alloc-serials-json" value="{{ json_encode(array_values($fallbackSerials)) }}">
                                         </div>
                                     @endif
-                                </td>
-                                <td>
-                                    <div class="tbl-input-group">
-                                        <input type="number" step="0.01" min="0" id="wholesale_price" name="wholesale_price" class="text-end" value="{{ (float)($product->wholesale_price ?? 0) > 0 ? (float)$product->wholesale_price : '' }}" placeholder="0" oninput="checkPriceWarning()">
-                                        <span class="tbl-addon">PKR</span>
-                                    </div>
-                                </td>
-                                <td>
-                                    <div class="tbl-input-group">
-                                        <input type="number" step="0.01" min="0" id="retail_price" name="retail_price" class="text-end" value="{{ (float)($product->price ?? 0) > 0 ? (float)$product->price : '' }}" placeholder="0" oninput="checkPriceWarning()">
-                                        <span class="tbl-addon">PKR</span>
-                                    </div>
                                 </td>
                                 <td>
                                     <input type="number" step="0.01" min="0" id="alert_qty" name="alert_qty" class="tbl-input-clean text-center" value="{{ (float)($product->alert_quantity ?? 0) > 0 ? (float)$product->alert_quantity : '' }}" placeholder="0" oninput="updateSummaryCards()">
@@ -1364,28 +1338,14 @@ $(document).ready(function() {
             // Transfer pricing/opening inputs to the next row before removing
             var $nextRow = $row.next();
             if ($nextRow.length) {
-                var wholesaleVal = $('#wholesale_price').val();
-                var retailVal    = $('#retail_price').val();
                 var alertVal     = $('#alert_qty').val();
                 var openingVal   = $('#opening_qty').val();
                 var baseIdx      = 3;
 
                 $nextRow.find('td').eq(baseIdx).html(`
-                    <div class="tbl-input-group">
-                        <input type="number" step="0.01" min="0" id="wholesale_price" name="wholesale_price" class="text-end" value="${wholesaleVal}" placeholder="0" oninput="checkPriceWarning()">
-                        <span class="tbl-addon">PKR</span>
-                    </div>
-                `);
-                $nextRow.find('td').eq(baseIdx + 1).html(`
-                    <div class="tbl-input-group">
-                        <input type="number" step="0.01" min="0" id="retail_price" name="retail_price" class="text-end" value="${retailVal}" placeholder="0" oninput="checkPriceWarning()">
-                        <span class="tbl-addon">PKR</span>
-                    </div>
-                `);
-                $nextRow.find('td').eq(baseIdx + 2).html(`
                     <input type="number" step="0.01" min="0" id="alert_qty" name="alert_qty" class="tbl-input-clean text-center" value="${alertVal}" placeholder="0" oninput="updateSummaryCards()">
                 `);
-                $nextRow.find('td').eq(baseIdx + 3).html(`
+                $nextRow.find('td').eq(baseIdx + 1).html(`
                     <input type="number" step="0.01" id="opening_qty" name="opening_qty" class="tbl-input-readonly text-end" value="${openingVal}" readonly>
                     <input type="hidden" id="carton_qty" name="carton_qty" value="${openingVal}">
                 `);

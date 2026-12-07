@@ -81,8 +81,8 @@
                         <!--=========================*
                                Mobile Menu
                    *===========================-->
-                        <button class="navbar-toggler align-self-center" type="button" data-toggle="minimize">
-                            <span class="feather ft-menu text-white"></span>
+                        <button class="navbar-toggler align-self-center d-lg-none" type="button" id="mobileNavToggler" aria-label="Toggle navigation" aria-expanded="false" style="border:none; background:rgba(255,255,255,0.12); border-radius:6px; padding:6px 10px; cursor:pointer;">
+                            <span class="feather ft-menu text-white" style="font-size: 18px; display: flex; align-items: center; pointer-events: none;"></span>
                         </button>
                         <!--=========================*
                            End Mobile Menu

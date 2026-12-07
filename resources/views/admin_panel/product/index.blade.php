@@ -1196,8 +1196,8 @@
                                     </button>
                                     <ul class="dropdown-menu dropdown-menu-end custom-dropdown">
                                         @if(auth()->user()->can('product.edit') || auth()->user()->can('edit product') || auth()->user()->hasAnyRole(['super admin', 'admin']))
-                                            <li><a class="dropdown-item" href="{{ route('products.edit', $product->id) }}"><i class="fas fa-edit" style="color:#1e3a5f; width:16px;"></i> Edit Profile</a></li>
-                                            <li><a class="dropdown-item" href="{{ route('opening.stocks.edit', $product->id) }}"><i class="fas fa-dollar-sign" style="color:#0d9f6e; width:16px;"></i> Edit Stock &amp; Pricing</a></li>
+                                            <li><a class="dropdown-item" href="{{ route('products.edit', $product->id) }}"><i class="fas fa-edit" style="color:#1e3a5f; width:16px;"></i> Edit Profile &amp; Price</a></li>
+                                            <li><a class="dropdown-item" href="{{ route('opening.stocks.edit', $product->id) }}"><i class="fas fa-boxes" style="color:#0d9f6e; width:16px;"></i> Edit Opening Stock</a></li>
                                         @endif
                                         <li><a class="dropdown-item" href="{{ route('generate-barcode-image', $product->id) }}"><i class="fas fa-barcode" style="color:#64748b; width:16px;"></i> Generate Barcode</a></li>
                                         @if(auth()->user()->can('product.edit') || auth()->user()->can('edit product') || auth()->user()->hasAnyRole(['super admin', 'admin']))
@@ -1509,7 +1509,7 @@
                 </button>
                 @if(auth()->user()->can('product.edit') || auth()->user()->can('edit product') || auth()->user()->hasAnyRole(['super admin', 'admin']))
                     <a href="#" id="pvm_edit_btn" class="btn btn-sm px-3" style="background: linear-gradient(135deg, #1e3a5f 0%, #2c5282 100%); color: #ffffff; font-size: 11.5px; font-weight: 700; border-radius: 6px; box-shadow: 0 2px 6px rgba(30,58,95,0.2);">
-                        <i class="fas fa-edit mr-1"></i> Edit Stock &amp; Pricing
+                        <i class="fas fa-edit mr-1"></i> Edit Opening Stock
                     </a>
                 @endif
             </div>

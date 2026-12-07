@@ -297,7 +297,8 @@
                             </div>
 
                             <!-- Row 2: Brand, Item Code, Unit, Product Tracking Nature -->
-                            <div class="field-row mt-2" style="grid-template-columns: repeat({{ $row2_cols }}, 1fr);">
+                            <!-- Row 2: Brand, Item Code, Barcode / SKU, Product Tracking Nature -->
+                            <div class="field-row mt-2" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
                                 @if($productSettings->show_brand)
                                 <div class="field-group">
                                     <label class="field-label">Brand</label>
@@ -318,19 +319,6 @@
                                     <input type="text" id="item_code" name="item_code" class="custom-input fw-bold text-primary" value="{{ $product->item_code }}" placeholder="Item Code (e.g. ITEM-0001)">
                                 </div>
 
-                                <div class="field-group">
-                                    <label class="field-label">Unit</label>
-                                    <div class="d-flex align-items-center">
-                                        <select id="unit_select" name="unit" class="custom-select" style="border-radius: 4px 0 0 4px !important;" required>
-                                            <option value="">Select Unit</option>
-                                            @foreach ($units as $u)
-                                                <option value="{{ $u->id }}" {{ $product->unit_id == $u->id ? 'selected' : '' }}>{{ $u->name }}</option>
-                                            @endforeach
-                                        </select>
-                                        <button type="button" class="btn-plus-inline" data-toggle="modal" data-target="#unitModal" title="Add Unit">+</button>
-                                    </div>
-                                </div>
-
                                 <div class="field-group" id="top_barcode_group">
                                     <label class="field-label">Barcode / SKU</label>
                                     <div class="d-flex align-items-center">
@@ -338,36 +326,18 @@
                                         <button class="btn-gen" type="button" id="generateBarcodeBtn" title="Generate Custom SKU">Gen</button>
                                     </div>
                                 </div>
-                            </div>
 
-                            <!-- Carton / Pack Packing Details Box (Dynamically shown when Crtn/Carton/Box unit selected) -->
-                            @php
-                                $unitNamePrefill = strtolower(trim($product->unit?->name ?? ''));
-                                $isCartonPrefill = ($product->pack_type === 'Customize' || (float)($product->piece_per_pack ?? 0) > 0) && \App\Models\Product::isCartonUnit($unitNamePrefill);
-                            @endphp
-                            <div id="packingDetailsBox" class="card p-2 px-3 my-2 shadow-none" style="{{ $isCartonPrefill ? '' : 'display: none;' }} background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px;">
-                                <div class="d-flex justify-content-between align-items-center mb-1">
-                                    <h6 class="font-weight-bold text-success m-0" style="font-size: 12.5px;">
-                                        <i class="fas fa-box-open mr-1"></i> 📦 Carton Packing Details
-                                    </h6>
-                                    <span class="badge badge-success px-2 py-1" style="font-size: 10px;">Carton Unit Enabled</span>
+                                @if($productSettings->show_tracking_type)
+                                <div class="field-group" id="tracking_type_group">
+                                    <label class="field-label">Product Tracking Nature</label>
+                                    <select name="tracking_type" id="tracking_type" class="custom-select">
+                                        <option value="standard" {{ old('tracking_type', $product->tracking_type ?? 'standard') == 'standard' ? 'selected' : '' }}>Standard</option>
+                                        <option value="serial" {{ old('tracking_type', $product->tracking_type ?? '') == 'serial' ? 'selected' : '' }}>Serial</option>
+                                    </select>
                                 </div>
-                                <div class="field-row" style="grid-template-columns: repeat(2, 1fr); gap: 10px;">
-                                    <div class="field-group mb-0">
-                                        <label class="field-label text-dark">Packing Type</label>
-                                        <select name="packing_type" id="packing_type" class="custom-select">
-                                            <option value="Customize" {{ ($product->pack_type ?? 'Customize') === 'Customize' ? 'selected' : '' }}>Customize Packing</option>
-                                            <option value="Standard" {{ ($product->pack_type ?? '') === 'Standard' ? 'selected' : '' }}>Standard Unit Only</option>
-                                        </select>
-                                    </div>
-
-                                    <div class="field-group mb-0">
-                                        <label class="field-label text-dark">Pcs per Carton / Pack</label>
-                                        <input type="number" step="0.01" min="0" id="piece_per_pack" name="piece_per_pack" class="custom-input fw-bold text-success" value="{{ $product->piece_per_pack ?? '' }}" placeholder="e.g. 20 (Pcs per Crtn)">
-                                    </div>
-                                </div>
-                                <input type="hidden" name="pack_qty" value="{{ $product->pack_qty ?? 0 }}">
-                                <input type="hidden" name="loose_piece" value="{{ $product->loose_piece ?? 0 }}">
+                                @else
+                                <input type="hidden" name="tracking_type" id="tracking_type" value="{{ $product->tracking_type ?? 'standard' }}">
+                                @endif
                             </div>
 
                             <!-- Row 3: Item Description, Item Name (Urdu), Model, HS Code -->
@@ -418,20 +388,16 @@
                                 }
                             @endphp
 
-                            <!-- Row 4: Product Tracking Nature & Color -->
-                            <div class="field-row mt-2 align-items-end" id="single_color_row" style="grid-template-columns: repeat(2, 1fr);">
-                                @if($productSettings->show_tracking_type)
-                                <div class="field-group mb-0" id="tracking_type_group">
-                                    <label class="field-label">Product Tracking Nature</label>
-                                    <select name="tracking_type" id="tracking_type" class="custom-select">
-                                        <option value="standard" {{ old('tracking_type', $product->tracking_type ?? 'standard') == 'standard' ? 'selected' : '' }}>Standard</option>
-                                        <option value="serial" {{ old('tracking_type', $product->tracking_type ?? '') == 'serial' ? 'selected' : '' }}>Serial</option>
-                                    </select>
-                                </div>
-                                @else
-                                <input type="hidden" name="tracking_type" id="tracking_type" value="{{ $product->tracking_type ?? 'standard' }}">
-                                @endif
+                            @php
+                                $isCustomEdit = (old('packing_type', $product->pack_type ?? 'Standard') === 'Customize') || (float)($product->piece_per_pack ?? 0) > 0;
+                                $pieceUnit = $units->first(function($u) {
+                                    $n = strtolower(trim($u->name));
+                                    return in_array($n, ['piece', 'pieces', 'pcs', 'pc']);
+                                }) ?? $units->first();
+                            @endphp
 
+                            <!-- Row 4: Color, Packaging Type & Unit -->
+                            <div class="field-row mt-2 align-items-end" id="single_color_row" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
                                 @if($productSettings->show_color)
                                 <div class="field-group mb-0" id="single_color_group">
                                     <label class="field-label">Color</label>
@@ -447,6 +413,77 @@
                                     </select>
                                 </div>
                                 @endif
+
+                                <div class="field-group mb-0">
+                                    <label class="field-label">Packaging Type</label>
+                                    <select name="packing_type" id="packing_type" class="custom-select">
+                                        <option value="Standard" {{ !$isCustomEdit ? 'selected' : '' }}>Standard</option>
+                                        <option value="Customize" {{ $isCustomEdit ? 'selected' : '' }}>Customize</option>
+                                    </select>
+                                </div>
+
+                                <div class="field-group mb-0">
+                                    <label class="field-label">Unit</label>
+                                    <div id="unit_standard_wrap" style="{{ $isCustomEdit ? 'display: none;' : '' }}">
+                                        <input type="text" id="unit_standard_display" class="custom-input bg-light" value="{{ $pieceUnit->name ?? 'Piece' }}" readonly>
+                                        <input type="hidden" name="unit" id="unit_hidden_standard" value="{{ $pieceUnit->id ?? $product->unit_id }}" {{ $isCustomEdit ? 'disabled' : '' }}>
+                                    </div>
+                                    <div id="unit_customize_wrap" class="d-flex align-items-center" style="{{ $isCustomEdit ? 'display: flex !important;' : 'display: none !important;' }}">
+                                        <select id="unit_select" name="unit" class="custom-select" style="border-radius: 4px 0 0 4px !important;" {{ $isCustomEdit ? '' : 'disabled' }}>
+                                            <option value="">Select Unit</option>
+                                            @foreach ($units as $u)
+                                                <option value="{{ $u->id }}" {{ old('unit', $product->unit_id) == $u->id ? 'selected' : '' }}>{{ $u->name }}</option>
+                                            @endforeach
+                                        </select>
+                                        <button type="button" class="btn-plus-inline" data-toggle="modal" data-target="#unitModal" title="Add Unit">+</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Customize Packing Row (Shown when Packaging Type = Customize) -->
+                            <div id="customize_packing_row" class="field-row mt-2" style="{{ $isCustomEdit ? '' : 'display: none;' }} grid-template-columns: repeat(3, 1fr);">
+                                <div class="field-group mb-0">
+                                    <label class="field-label">Pack Qty</label>
+                                    <input type="number" step="0.01" min="0" id="pack_qty" name="packing_qty" class="custom-input" placeholder="" value="{{ old('packing_qty', $product->pack_qty ?? '') }}">
+                                </div>
+                                <div class="field-group mb-0">
+                                    <label class="field-label">Unit/Pack</label>
+                                    <input type="number" step="0.01" min="0" id="piece_per_pack" name="piece_per_pack" class="custom-input" placeholder="" value="{{ old('piece_per_pack', $product->piece_per_pack ?? '') }}">
+                                </div>
+                                <div class="field-group mb-0">
+                                    <label class="field-label">Loose Pcs</label>
+                                    <input type="number" step="0.01" min="0" id="loose_piece" name="loose_piece" class="custom-input" placeholder="" value="{{ old('loose_piece', $product->loose_piece ?? '') }}">
+                                </div>
+                            </div>
+
+                            <!-- Row 5: Pricing (Admin Only) -->
+                            <div class="field-row mt-2 align-items-end" style="grid-template-columns: repeat(2, 1fr);">
+                                <div class="field-group mb-0">
+                                    <label class="field-label">
+                                        Wholesale Price (PKR)
+                                        @if(!($canManagePrices ?? false))
+                                            <span class="badge bg-warning text-dark ms-1" style="font-size: 10px;">Admin Only</span>
+                                        @endif
+                                    </label>
+                                    <input type="number" step="0.01" min="0" name="wholesale_price" id="wholesale_price"
+                                        class="custom-input {{ !($canManagePrices ?? false) ? 'bg-light' : '' }}"
+                                        value="{{ old('wholesale_price', $product->wholesale_price ?? 0) }}"
+                                        placeholder="0.00"
+                                        {{ !($canManagePrices ?? false) ? 'readonly' : '' }}>
+                                </div>
+                                <div class="field-group mb-0">
+                                    <label class="field-label">
+                                        Retail Price (PKR)
+                                        @if(!($canManagePrices ?? false))
+                                            <span class="badge bg-warning text-dark ms-1" style="font-size: 10px;">Admin Only</span>
+                                        @endif
+                                    </label>
+                                    <input type="number" step="0.01" min="0" name="price" id="retail_price"
+                                        class="custom-input {{ !($canManagePrices ?? false) ? 'bg-light' : '' }}"
+                                        value="{{ old('price', $product->price ?? 0) }}"
+                                        placeholder="0.00"
+                                        {{ !($canManagePrices ?? false) ? 'readonly' : '' }}>
+                                </div>
                             </div>
 
 <!-- Variants Configuration Section (Shown when Variant Product is chosen - ON TOP) -->
@@ -469,8 +506,10 @@
                                             <tr>
                                                 <th style="width: 35px;" class="text-center">#</th>
                                                 <th>VARIANT NAME</th>
-                                                <th style="width: 240px;">COLOR</th>
-                                                <th style="width: 240px;">BARCODE</th>
+                                                <th style="width: 170px;">COLOR</th>
+                                                <th style="width: 170px;">BARCODE</th>
+                                                <th style="width: 120px;">WHOLESALE</th>
+                                                <th style="width: 120px;">RETAIL</th>
                                                 <th style="width: 45px;" class="text-center">DEL</th>
                                             </tr>
                                         </thead>
@@ -495,6 +534,12 @@
                                                         </td>
                                                         <td style="vertical-align: middle;">
                                                             <input type="text" name="variants[{{ $vIdx }}][barcode]" class="custom-input variant-barcode-input" value="{{ $pv->barcode }}" placeholder="Barcode" style="height: 33px; font-size: 12.5px;">
+                                                        </td>
+                                                        <td style="vertical-align: middle;">
+                                                            <input type="number" step="0.01" min="0" name="variants[{{ $vIdx }}][wholesale_price]" class="custom-input variant-wholesale-input {{ !($canManagePrices ?? false) ? 'bg-light' : '' }}" value="{{ $pv->wholesale_price ?? 0 }}" placeholder="0.00" style="height: 33px; font-size: 12.5px;" {{ !($canManagePrices ?? false) ? 'readonly' : '' }}>
+                                                        </td>
+                                                        <td style="vertical-align: middle;">
+                                                            <input type="number" step="0.01" min="0" name="variants[{{ $vIdx }}][retail_price]" class="custom-input variant-retail-input {{ !($canManagePrices ?? false) ? 'bg-light' : '' }}" value="{{ $pv->retail_price ?? 0 }}" placeholder="0.00" style="height: 33px; font-size: 12.5px;" {{ !($canManagePrices ?? false) ? 'readonly' : '' }}>
                                                         </td>
                                                         <td class="text-center align-middle" style="vertical-align: middle;">
                                                             <button type="button" class="btn btn-sm btn-outline-danger btn-del-variant p-0" style="width: 26px; height: 26px; line-height: 24px; border-radius: 4px;" title="Remove variant">&times;</button>
@@ -669,32 +714,26 @@
                 }
             });
 
-            // 3b. Dynamic Unit Change -> Toggle Carton Packing Details Box
-            function checkUnitPacking() {
-                var selectedText = $('#unit_select option:selected').text().toLowerCase().trim();
-                var isCartonUnit = selectedText.includes('crtn') || 
-                                   selectedText.includes('carton') || 
-                                   selectedText.includes('box') || 
-                                   selectedText.includes('pack') || 
-                                   selectedText.includes('pkt') || 
-                                   selectedText.includes('bundle') || 
-                                   selectedText.includes('ctn');
-
-                if (isCartonUnit) {
-                    $('#packingDetailsBox').slideDown(250);
-                    $('#packing_type').val('Customize');
+            // 3b. Packaging Type Toggle (Standard vs Customize)
+            function handlePackagingTypeChange() {
+                var pType = $('#packing_type').val();
+                if (pType === 'Customize') {
+                    $('#unit_standard_wrap').hide();
+                    $('#unit_hidden_standard').prop('disabled', true);
+                    $('#unit_customize_wrap').attr('style', 'display: flex !important;');
+                    $('#unit_select').prop('disabled', false);
+                    $('#customize_packing_row').slideDown(200);
                 } else {
-                    if (!$('#piece_per_pack').val() || parseFloat($('#piece_per_pack').val()) <= 0) {
-                        $('#packingDetailsBox').slideUp(200);
-                        $('#packing_type').val('Standard');
-                    }
+                    $('#unit_customize_wrap').attr('style', 'display: none !important;');
+                    $('#unit_select').prop('disabled', true);
+                    $('#unit_standard_wrap').show();
+                    $('#unit_hidden_standard').prop('disabled', false);
+                    $('#customize_packing_row').slideUp(150);
                 }
             }
 
-            $('#unit_select').on('change', checkUnitPacking);
-            if ($('#unit_select').val()) {
-                checkUnitPacking();
-            }
+            $('#packing_type').on('change', handlePackagingTypeChange);
+            handlePackagingTypeChange();
 
             // 4. Initialize Select2 & Variant Engine
             $(document).ready(function () {
@@ -812,6 +851,11 @@
                 const finalBarcode = barcode || (baseBarcode + '-' + (rowIdx + 1));
                 const finalVariantName = (typeof variantName !== 'undefined' && variantName !== '') ? variantName : baseProductName;
 
+                const canManagePrices = {{ ($canManagePrices ?? false) ? 'true' : 'false' }};
+                const priceReadonly = canManagePrices ? '' : 'readonly';
+                const defWholesale = $('#wholesale_price').val() || 0;
+                const defRetail = $('#retail_price').val() || 0;
+
                 const tr = $(`
                     <tr class="variant-row" data-idx="${rowIdx}">
                         <td class="text-center align-middle font-weight-bold text-muted variant-row-num" style="font-size: 11px;">${rowIdx + 1}</td>
@@ -825,6 +869,12 @@
                         </td>
                         <td style="vertical-align: middle;">
                             <input type="text" name="variants[${rowIdx}][barcode]" class="custom-input variant-barcode-input" value="${finalBarcode}" placeholder="Barcode" style="height: 33px; font-size: 12.5px;">
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <input type="number" step="0.01" min="0" name="variants[${rowIdx}][wholesale_price]" class="custom-input variant-wholesale-input" value="${defWholesale}" placeholder="0.00" style="height: 33px; font-size: 12.5px;" ${priceReadonly}>
+                        </td>
+                        <td style="vertical-align: middle;">
+                            <input type="number" step="0.01" min="0" name="variants[${rowIdx}][retail_price]" class="custom-input variant-retail-input" value="${defRetail}" placeholder="0.00" style="height: 33px; font-size: 12.5px;" ${priceReadonly}>
                         </td>
                         <td class="text-center align-middle" style="vertical-align: middle;">
                             <button type="button" class="btn btn-sm btn-outline-danger btn-del-variant p-0" style="width: 26px; height: 26px; line-height: 24px; border-radius: 4px;" title="Remove variant">&times;</button>

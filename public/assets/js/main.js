@@ -98,20 +98,7 @@ jQuery(document).ready(function() {
             }
         })
 
-        $(".rt_nav_header.horizontal-layout .nav_wrapper_main .navbar-toggler").on("click", function() {
-            $(".rt_nav_header.horizontal-layout .nav-bottom").toggleClass("header-toggled");
-        });
-
-        // Navigation in mobile menu on click
-        var navItemClicked = $('.page-navigation >.nav-item');
-        navItemClicked.on("click", function(event) {
-            if (window.matchMedia('(max-width: 991px)').matches) {
-                if (!($(this).hasClass('show-submenu'))) {
-                    navItemClicked.removeClass('show-submenu');
-                }
-                $(this).toggleClass('show-submenu');
-            }
-        })
+        // Mobile navbar toggler and navigation handlers are cleanly managed in layout/app.blade.php
 
         $(window).scroll(function() {
             if (window.matchMedia('(min-width: 992px)').matches) {

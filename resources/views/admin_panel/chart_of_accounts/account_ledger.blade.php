@@ -255,6 +255,13 @@
         {{-- Filter Bar --}}
         <form method="GET" action="{{ route('account.ledger', $account->id) }}" class="filter-bar">
             <div>
+                <label>Date Type</label>
+                <select name="date_type" style="border:1.5px solid var(--border); border-radius:6px; padding:6px 10px; font-size:.85rem;">
+                    <option value="transaction_date" {{ ($dateType ?? 'transaction_date') === 'transaction_date' ? 'selected' : '' }}>Transaction Date</option>
+                    <option value="created_at" {{ ($dateType ?? 'transaction_date') === 'created_at' ? 'selected' : '' }}>Entry / Created Date</option>
+                </select>
+            </div>
+            <div>
                 <label>Date From</label>
                 <input type="date" name="date_from" value="{{ $dateFrom }}">
             </div>
@@ -262,10 +269,21 @@
                 <label>Date To</label>
                 <input type="date" name="date_to" value="{{ $dateTo }}">
             </div>
+            <div>
+                <label>Sort Order</label>
+                <select name="sort" style="border:1.5px solid var(--border); border-radius:6px; padding:6px 10px; font-size:.85rem;">
+                    <option value="transaction_asc" {{ ($sortBy ?? 'transaction_asc') === 'transaction_asc' ? 'selected' : '' }}>Transaction Date (Oldest First)</option>
+                    <option value="created_desc" {{ ($sortBy ?? 'transaction_asc') === 'created_desc' ? 'selected' : '' }}>Latest Entered First</option>
+                </select>
+            </div>
+            <div>
+                <label>Quick Search</label>
+                <input type="text" id="ledgerQuickSearch" placeholder="Voucher, amount, desc..." style="border:1.5px solid var(--border); border-radius:6px; padding:6px 10px; font-size:.85rem; width:175px;">
+            </div>
             <button type="submit" class="btn-filter">
                 <i class="fas fa-filter"></i> Filter
             </button>
-            @if($dateFrom || $dateTo)
+            @if($dateFrom || $dateTo || ($dateType ?? 'transaction_date') !== 'transaction_date' || ($sortBy ?? 'transaction_asc') !== 'transaction_asc')
                 <a href="{{ route('account.ledger', $account->id) }}" class="btn-clear">
                     <i class="fas fa-times"></i> Clear
                 </a>
@@ -360,15 +378,25 @@
                         @endif
                         @php
                             $entryPrefix = strtolower(explode('-', $entry->entry_no ?? 'jv')[0]);
+                            $txYmd = $entry->transaction_date ? \Carbon\Carbon::parse($entry->transaction_date)->toDateString() : null;
+                            $createdYmd = $entry->created_at ? \Carbon\Carbon::parse($entry->created_at)->toDateString() : null;
+                            $isBackdated = $txYmd && $createdYmd && $txYmd < $createdYmd;
                         @endphp
-                        <tr>
+                        <tr class="ledger-tx-row">
                             <td style="color:var(--muted); font-weight:600;">{{ $rNum++ }}</td>
                             <td>
                                 <span class="entry-no {{ $entryPrefix }}">
                                     {{ $entry->entry_no ?? '—' }}
                                 </span>
                             </td>
-                            <td>{{ \Carbon\Carbon::parse($entry->transaction_date)->format('d M Y') }}</td>
+                            <td>
+                                {{ \Carbon\Carbon::parse($entry->transaction_date)->format('d M Y') }}
+                                @if($isBackdated)
+                                    <div style="font-size:.7rem; color:#b45309; font-weight:600;">
+                                        Entered: {{ \Carbon\Carbon::parse($entry->created_at)->format('d M Y') }}
+                                    </div>
+                                @endif
+                            </td>
                             <td>
                                 @if($entry->voucher_no)
                                     <span class="voucher-tag">{{ $entry->voucher_no }}</span>
@@ -465,4 +493,12 @@
 }
 </style>
 
+<script>
+document.getElementById('ledgerQuickSearch')?.addEventListener('input', function () {
+    const q = this.value.trim().toLowerCase();
+    document.querySelectorAll('.ledger-tx-row').forEach(function (row) {
+        row.style.display = !q || row.textContent.toLowerCase().includes(q) ? '' : 'none';
+    });
+});
+</script>
 @endsection

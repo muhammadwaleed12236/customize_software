@@ -399,7 +399,13 @@ class PurchaseController extends Controller
             'payment_amount.*'    => 'nullable|numeric|min:0',
         ]);
 
-        DB::transaction(function () use ($validated, $request, $gatepass) {
+        // Validate payment rows before starting transaction so invalid pay_now rows never partially save
+        $this->extractAndValidatePayments($request, $validated);
+
+        $savedPurchaseDate = null;
+        $savedInvoiceNo = null;
+
+        DB::transaction(function () use ($validated, $request, $gatepass, &$savedPurchaseDate, &$savedInvoiceNo) {
             // ✅ INTERNATIONAL ERP STANDARD: Branch-Specific Invoice Numbering
             // Uses branch.purchase_counter (locked for update to prevent race conditions)
             // Format: P-INV-0001, P-INV-0002, P-INV-0003, etc.
@@ -487,7 +493,7 @@ class PurchaseController extends Controller
                 $pid = (int)($pid ?? 0);
                 $variantId = !empty($variantIds[$i]) ? (int)$variantIds[$i] : null;
                 $qty = (float)($qtys[$i] ?? 0);
-                $price = (float)($prices[$i] ?? 0);
+                $price = $this->resolvePurchasePrice($pid, $variantId, (float)($prices[$i] ?? 0));
                 if (!$pid || $qty <= 0 || $price < 0) continue;
 
                 $disc = (float)($itemDiscs[$i] ?? 0);
@@ -642,24 +648,18 @@ class PurchaseController extends Controller
             $extraCost = (float)($request->extra_cost ?? 0);
             $netAmount = ($subtotal - $discount) + $extraCost;
 
-            // ✅ Payment handling (Multiple Accounts)
-            $paymentType = $validated['payment_type'] ?? 'pay_later';
-            
-            // Extract arrays and filter out empty values
-            $paymentAccountIds = [];
-            $paymentAmounts = [];
-            $paidAmount = 0;
-
-            if ($paymentType === 'pay_now' && !empty($validated['payment_account_id']) && !empty($validated['payment_amount'])) {
-                foreach ($validated['payment_account_id'] as $index => $accId) {
-                    $amt = (float)($validated['payment_amount'][$index] ?? 0);
-                    if ($accId && $amt > 0) {
-                        $paymentAccountIds[] = $accId;
-                        $paymentAmounts[] = $amt;
-                        $paidAmount += $amt;
-                    }
+            $manualInv = trim((string)($validated['manual_invoice'] ?? $request->input('manual_invoice', '')));
+            if ($manualInv !== '' && $vendorId && $request->input('confirm_duplicate') !== '1') {
+                $dup = $this->findDuplicatePurchase((int)$branchId, (int)$vendorId, $manualInv, (float)$netAmount);
+                if ($dup) {
+                    $msg = "Duplicate Bill Warning: Vendor ke liye Bill #{$manualInv} (Amount: " . number_format($netAmount, 2) . ") pehle se {$dup->invoice_no} (Date: {$dup->purchase_date}) mein maujood hai. Agar waqai dobara save karna hai to 'Confirm Duplicate Bill' check karke submit karein.";
+                    session()->flash('duplicate_warning', $msg);
+                    throw \Illuminate\Validation\ValidationException::withMessages(['manual_invoice' => $msg]);
                 }
             }
+
+            // ✅ Payment handling (Multiple Accounts)
+            [$paymentType, $paymentAccountIds, $paymentAmounts, $paidAmount] = $this->extractAndValidatePayments($request, $validated);
 
             // ⚠️ IMPORTANT: Do NOT default payment to full amount
             // User must explicitly specify payment amount (supports partial payments)
@@ -670,8 +670,13 @@ class PurchaseController extends Controller
 
             // ✅ Validation: Can't pay more than purchase amount
             if ($paidAmount > $netAmount) {
-                return back()->with('error', "Total payment amount ({$paidAmount}) cannot exceed purchase amount ({$netAmount}).");
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'payment_amount' => "Total payment amount ({$paidAmount}) cannot exceed purchase amount ({$netAmount}).",
+                ]);
             }
+
+            $savedPurchaseDate = $purchase->purchase_date ? \Carbon\Carbon::parse($purchase->purchase_date)->format('Y-m-d') : now()->format('Y-m-d');
+            $savedInvoiceNo = $purchase->invoice_no;
 
             $purchase->update([
                 'subtotal'    => $subtotal,
@@ -812,7 +817,7 @@ class PurchaseController extends Controller
             }
         });
 
-        return redirect()->route('Purchase.home')->with('success', 'Purchase saved successfully.');
+        return redirect()->route('Purchase.home')->with('success', 'Purchase saved successfully.' . $this->formatBackdateNotice($savedPurchaseDate, 'ledger'));
     }
 
 
@@ -1251,9 +1256,10 @@ class PurchaseController extends Controller
         })->pluck('price', 'product_id');
 
         foreach ($Products as $product) {
-            $product->last_purchase_price = isset($latestPurchasePrices[$product->id])
-                ? (float)$latestPurchasePrices[$product->id]
-                : (float)($product->wholesale_price ?? 0);
+            $profileWholesale = (float)($product->wholesale_price ?? 0);
+            $product->last_purchase_price = $profileWholesale > 0
+                ? $profileWholesale
+                : (float)($latestPurchasePrices[$product->id] ?? 0);
         }
 
         // ✅ OPTIMIZED: Fetch only latest ledger closing_balance using single subquery (prevents loading entire ledger table)
@@ -1290,7 +1296,8 @@ class PurchaseController extends Controller
         $brands = \App\Models\Brand::all();
 
         $users = \App\Models\User::orderBy('name')->get();
-        return view('admin_panel.purchase.edit', compact('purchase', 'Vendor', 'Warehouse', 'Branch', 'vendorRemaining', 'isSuperAdmin', 'bankAccounts', 'prefilledPayments', 'Products', 'branches', 'allWarehouses', 'warehouseStocks', 'categories', 'brands', 'users'));
+        $canManagePrices = Auth::check() && Auth::user()->hasRole(['super admin', 'admin']);
+        return view('admin_panel.purchase.edit', compact('purchase', 'Vendor', 'Warehouse', 'Branch', 'vendorRemaining', 'isSuperAdmin', 'canManagePrices', 'bankAccounts', 'prefilledPayments', 'Products', 'branches', 'allWarehouses', 'warehouseStocks', 'categories', 'brands', 'users'));
     }
 
 
@@ -1368,8 +1375,12 @@ class PurchaseController extends Controller
             'payment_amount.*'    => 'nullable|numeric|min:0',
         ]);
 
+        // Validate payment rows before starting transaction / rolling back old vouchers
+        $this->extractAndValidatePayments($request, $validated);
+        $updatedPurchaseDate = null;
+
         try {
-            DB::transaction(function () use ($validated, $request, $id) {
+            DB::transaction(function () use ($validated, $request, $id, &$updatedPurchaseDate) {
                 $purchase = Purchase::with('items')->findOrFail($id);
 
                 $branchId    = (int)($validated['branch_id'] ?? $purchase->branch_id ?? 1);
@@ -1455,7 +1466,7 @@ class PurchaseController extends Controller
                     $pid = (int)($pid ?? 0);
                     $variantId = !empty($variantIds[$i]) ? (int)$variantIds[$i] : null;
                     $qty = (float)($qtys[$i] ?? 0);
-                    $price = (float)($prices[$i] ?? 0);
+                    $price = $this->resolvePurchasePrice($pid, $variantId, (float)($prices[$i] ?? 0));
                     if (!$pid || $qty <= 0 || $price < 0) continue;
 
                     // ✅ ERP STANDARD: Validate qty against received qty
@@ -1552,32 +1563,26 @@ class PurchaseController extends Controller
                 $extraCost = (float)($request->extra_cost ?? 0);
                 $netAmount = ($subtotal - $discount) + $extraCost;
 
-                // ✅ Payment handling (Multiple Accounts)
-                $paymentType = $validated['payment_type'] ?? 'pay_later';
-                
-                // Extract arrays and filter out empty values
-                $paymentAccountIds = [];
-                $paymentAmounts = [];
-                $paidAmount = 0;
-
-                $reqAccounts = $request->payment_account_id ?? $validated['payment_account_id'] ?? [];
-                $reqAmounts  = $request->payment_amount ?? $validated['payment_amount'] ?? [];
-
-                if ($paymentType === 'pay_now' && !empty($reqAccounts) && !empty($reqAmounts)) {
-                    foreach ($reqAccounts as $index => $accId) {
-                        $amt = (float)($reqAmounts[$index] ?? 0);
-                        if ($accId && $amt > 0) {
-                            $paymentAccountIds[] = $accId;
-                            $paymentAmounts[] = $amt;
-                            $paidAmount += $amt;
-                        }
+                $manualInv = trim((string)($request->manual_invoice ?? $validated['manual_invoice'] ?? $purchase->manual_invoice ?? ''));
+                $checkVendorId = array_key_exists('vendor_id', $validated) ? $validated['vendor_id'] : $purchase->vendor_id;
+                if ($manualInv !== '' && $checkVendorId && $request->input('confirm_duplicate') !== '1') {
+                    $dup = $this->findDuplicatePurchase((int)$branchId, (int)$checkVendorId, $manualInv, (float)$netAmount, (int)$purchase->id);
+                    if ($dup) {
+                        $msg = "Duplicate Bill Warning: Vendor ke liye Bill #{$manualInv} (Amount: " . number_format($netAmount, 2) . ") pehle se {$dup->invoice_no} (Date: {$dup->purchase_date}) mein maujood hai. Agar waqai dobara save karna hai to 'Confirm Duplicate Bill' check karke submit karein.";
+                        session()->flash('duplicate_warning', $msg);
+                        throw \Illuminate\Validation\ValidationException::withMessages(['manual_invoice' => $msg]);
                     }
                 }
+
+                // ✅ Payment handling (Multiple Accounts)
+                [$paymentType, $paymentAccountIds, $paymentAmounts, $paidAmount] = $this->extractAndValidatePayments($request, $validated);
 
                 // ⚠️ Only validate if payment exceeds invoice net total
                 if ($paidAmount > $netAmount) {
                     throw new \Exception("Total payment amount ({$paidAmount}) cannot exceed purchase amount ({$netAmount}).");
                 }
+
+                $updatedPurchaseDate = $purchase->purchase_date ? \Carbon\Carbon::parse($purchase->purchase_date)->format('Y-m-d') : now()->format('Y-m-d');
 
                 // --- 2. ROLLBACK OLD PAYMENTS (Refund Bank/Cash accounts & delete old ledger/voucher entries) ---
                 $invoiceNo = (string)$purchase->invoice_no;
@@ -1803,7 +1808,9 @@ class PurchaseController extends Controller
                 }
             });
 
-            return redirect()->route('Purchase.home')->with('success', 'Purchase updated successfully!');
+            return redirect()->route('Purchase.home')->with('success', 'Purchase updated successfully!' . $this->formatBackdateNotice($updatedPurchaseDate, 'ledger'));
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             return back()->withInput()->with('error', $e->getMessage());
         }
@@ -2274,15 +2281,19 @@ class PurchaseController extends Controller
             })->pluck('price', 'variant_id');
 
         foreach ($Products as $product) {
-            $product->last_purchase_price = isset($latestPurchasePrices[$product->id])
-                ? (float)$latestPurchasePrices[$product->id]
-                : (float)($product->wholesale_price ?? 0);
+            $profileWholesale = (float)($product->wholesale_price ?? 0);
+            $product->last_purchase_price = $profileWholesale > 0
+                ? $profileWholesale
+                : (float)($latestPurchasePrices[$product->id] ?? 0);
 
             if ($product->relationLoaded('variants')) {
                 foreach ($product->variants as $variant) {
-                    $variant->last_purchase_price = isset($latestVariantPurchasePrices[$variant->id])
-                        ? (float)$latestVariantPurchasePrices[$variant->id]
-                        : (float)($variant->wholesale_price ?: $product->last_purchase_price);
+                    $varWholesale = (float)($variant->wholesale_price ?? 0);
+                    $variant->last_purchase_price = $varWholesale > 0
+                        ? $varWholesale
+                        : ($profileWholesale > 0
+                            ? $profileWholesale
+                            : (float)($latestVariantPurchasePrices[$variant->id] ?? $product->last_purchase_price));
                 }
             }
         }
@@ -2354,7 +2365,8 @@ class PurchaseController extends Controller
         $brands = \App\Models\Brand::all();
 
         $users = \App\Models\User::orderBy('name')->get();
-        return view('admin_panel.purchase.add_local_purchase', compact('Vendor', 'Warehouse', 'Branch', 'nextInvoice', 'bankAccounts', 'isSuperAdmin', 'currentBranch', 'Products', 'branches', 'allWarehouses', 'warehouseStocks', 'categories', 'brands', 'users'));
+        $canManagePrices = Auth::check() && Auth::user()->hasRole(['super admin', 'admin']);
+        return view('admin_panel.purchase.add_local_purchase', compact('Vendor', 'Warehouse', 'Branch', 'nextInvoice', 'bankAccounts', 'isSuperAdmin', 'canManagePrices', 'currentBranch', 'Products', 'branches', 'allWarehouses', 'warehouseStocks', 'categories', 'brands', 'users'));
     }
 
     /**
@@ -2698,5 +2710,99 @@ class PurchaseController extends Controller
     private function recalculateLedgerBalances(int $vendorId): void
     {
         \App\Services\VoucherService::recalculateVendorLedger($vendorId);
+    }
+
+    /**
+     * Extract and validate payment rows so pay_now with amount > 0 never silently drops missing accounts.
+     */
+    private function extractAndValidatePayments(Request $request, array $validated): array
+    {
+        $paymentType = $validated['payment_type'] ?? $request->input('payment_type', 'pay_later');
+        $paymentAccountIds = [];
+        $paymentAmounts = [];
+        $paidAmount = 0.0;
+
+        $reqAccounts = $request->input('payment_account_id', $validated['payment_account_id'] ?? []);
+        $reqAmounts  = $request->input('payment_amount', $validated['payment_amount'] ?? []);
+
+        if ($paymentType === 'pay_now' && is_array($reqAmounts)) {
+            $reqAccounts = is_array($reqAccounts) ? $reqAccounts : [];
+            foreach ($reqAmounts as $index => $rawAmt) {
+                $amt = (float)($rawAmt ?? 0);
+                $accId = $reqAccounts[$index] ?? null;
+
+                if ($amt > 0 && empty($accId)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'payment_account_id' => 'Please select a payment account for every payment amount greater than zero.',
+                    ]);
+                }
+
+                if ($accId && $amt > 0) {
+                    $paymentAccountIds[] = $accId;
+                    $paymentAmounts[] = $amt;
+                    $paidAmount += $amt;
+                }
+            }
+        }
+
+        return [$paymentType, $paymentAccountIds, $paymentAmounts, $paidAmount];
+    }
+
+    /**
+     * Detect duplicate vendor bill by branch, vendor, manual_invoice, and net_amount.
+     */
+    private function findDuplicatePurchase(int $branchId, int $vendorId, string $manualInvoice, float $netAmount, ?int $excludePurchaseId = null): ?Purchase
+    {
+        $query = Purchase::whereNull('deleted_at')
+            ->where('branch_id', $branchId)
+            ->where('vendor_id', $vendorId)
+            ->where('manual_invoice', $manualInvoice)
+            ->whereRaw('ABS(net_amount - ?) < 0.01', [$netAmount]);
+
+        if ($excludePurchaseId) {
+            $query->where('id', '!=', $excludePurchaseId);
+        }
+
+        return $query->first();
+    }
+
+    /**
+     * Build a clear notice when a backdated date is saved.
+     */
+    private function formatBackdateNotice(?string $dateValue, string $target = 'ledger'): string
+    {
+        if (empty($dateValue)) {
+            return '';
+        }
+        $ymd = \Carbon\Carbon::parse($dateValue)->toDateString();
+        if ($ymd < now()->toDateString()) {
+            return " (Backdated: {$ymd} — {$target} mein yeh {$ymd} ki date mein show hogi)";
+        }
+        return '';
+    }
+
+    /**
+     * Non-admin roles cannot change product prices during purchase; enforce Product Profile wholesale_price.
+     */
+    private function resolvePurchasePrice(int $productId, ?int $variantId, float $submittedPrice): float
+    {
+        $user = Auth::user();
+        if ($user && $user->hasRole(['super admin', 'admin'])) {
+            return $submittedPrice;
+        }
+        if (!$productId) {
+            return $submittedPrice;
+        }
+        if ($variantId) {
+            $var = \App\Models\ProductVariant::find($variantId);
+            if ($var && (float)$var->wholesale_price > 0) {
+                return (float)$var->wholesale_price;
+            }
+        }
+        $prod = Product::find($productId);
+        if ($prod && (float)$prod->wholesale_price > 0) {
+            return (float)$prod->wholesale_price;
+        }
+        return $submittedPrice;
     }
 }

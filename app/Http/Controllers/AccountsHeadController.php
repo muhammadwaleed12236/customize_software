@@ -509,9 +509,11 @@ class AccountsHeadController extends Controller
         // ✅ Ensure balances and sequence numbers are cleanly maintained in date order
         \App\Models\AccountLedgerEntry::recalculateRunningBalance($accountId);
 
-        // Date filters
+        // Date & sort filters
         $dateFrom = $request->input('date_from');
         $dateTo   = $request->input('date_to');
+        $dateType = $request->input('date_type', 'transaction_date');
+        $sortBy   = $request->input('sort', 'transaction_asc');
 
         // Fetch ledger entries ordered chronologically by transaction_date
         $query = \App\Models\AccountLedgerEntry::where('account_id', $accountId)
@@ -523,10 +525,18 @@ class AccountsHeadController extends Controller
             ->orderBy('id', 'asc');
 
         if ($dateFrom) {
-            $query->where('transaction_date', '>=', $dateFrom);
+            if ($dateType === 'created_at') {
+                $query->whereDate('created_at', '>=', $dateFrom);
+            } else {
+                $query->where('transaction_date', '>=', $dateFrom);
+            }
         }
         if ($dateTo) {
-            $query->where('transaction_date', '<=', $dateTo);
+            if ($dateType === 'created_at') {
+                $query->whereDate('created_at', '<=', $dateTo);
+            } else {
+                $query->where('transaction_date', '<=', $dateTo);
+            }
         }
 
         $entries = $query->get();
@@ -554,8 +564,17 @@ class AccountsHeadController extends Controller
         $totalDebit   = $nonObEntries->sum('debit');
         $totalCredit  = $nonObEntries->sum('credit');
 
-        // Closing balance = last entry running balance (or opening balance if no entries)
+        // Closing balance = last chronological entry running balance (or opening balance if no entries)
         $closingBalance = $entries->last()?->running_balance ?? $openingBalance;
+
+        if ($sortBy === 'created_desc') {
+            $entries = $entries->sortByDesc(function ($e) {
+                return [
+                    $e->created_at ? $e->created_at->timestamp : 0,
+                    (int)$e->id,
+                ];
+            })->values();
+        }
 
         return view('admin_panel.chart_of_accounts.account_ledger', compact(
             'account',
@@ -568,6 +587,8 @@ class AccountsHeadController extends Controller
             'closingBalance',
             'dateFrom',
             'dateTo',
+            'dateType',
+            'sortBy',
             'isSuperAdmin'
         ));
     }

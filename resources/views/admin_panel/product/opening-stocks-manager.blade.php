@@ -759,8 +759,6 @@
                             <th style="width: 36px; text-align: center;">#</th>
                             <th style="width: 320px;">Product Name / SKU</th>
                             <th style="width: 300px;">Location &amp; Allocated Qty</th>
-                            <th style="width: 140px;">Wholesale Rs</th>
-                            <th style="width: 140px;">Retail Rs</th>
                             <th style="width: 100px; text-align: center;">Alert Qty</th>
                             <th style="width: 130px; text-align: right;">Total Opening Qty</th>
                             <th style="width: 50px; text-align: center;">Action</th>
@@ -994,25 +992,6 @@ $(document).ready(function() {
                 </div>
             </td>
 
-            {{-- Wholesale Price --}}
-            <td>
-                <div class="tbl-clean-group">
-                    <input type="number" step="0.01" min="0" class="price-wholesale" name="rows[${idx}][wholesale_price]" placeholder="0" oninput="checkRowPriceWarning(${idx})">
-                    <span class="addon-label">Rs</span>
-                </div>
-            </td>
-
-            {{-- Retail Price --}}
-            <td>
-                <div class="tbl-clean-group">
-                    <input type="number" step="0.01" min="0" class="price-retail" name="rows[${idx}][retail_price]" placeholder="0" oninput="checkRowPriceWarning(${idx})">
-                    <span class="addon-label">Rs</span>
-                </div>
-                <div class="price-warning-msg text-danger small font-weight-bold mt-1" id="warn_${idx}" style="display:none; font-size:10px;">
-                    ⚠️ Retail < Wholesale
-                </div>
-            </td>
-
             {{-- Alert Qty --}}
             <td style="text-align: center;">
                 <input type="number" step="0.01" min="0" class="tbl-input-single" name="rows[${idx}][alert_qty]" placeholder="0">
@@ -1143,8 +1122,6 @@ $(document).ready(function() {
             $('#prod_id_' + idx).val(selectedProductId);
             $('#row_variant_id_' + idx).val(selectedVariantId);
 
-            row.find('.price-wholesale').val(d.wholesale_price || '');
-            row.find('.price-retail').val(d.retail_price || '');
             row.find('[name$="[alert_qty]"]').val(d.alert_quantity || '');
 
             // Update Unit & Packaging badge
