@@ -1012,23 +1012,25 @@ $(document).ready(function() {
     }
 
     /* Add product row */
-    window.addRow = function() {
+    window.addRow = function(autoOpen = false) {
         rowCounter++;
         $('#osm_rows').append(buildRow(rowCounter));
         initSelect2(rowCounter);
         addAllocLine(rowCounter);
         renumberRows();
         calcGrandTotal();
-        // Focus the newly added row's product selector
-        setTimeout(function() {
-            $('#prod_' + rowCounter).select2('open');
-        }, 100);
+        // Only auto-open product selector when user explicitly adds a new row
+        if (autoOpen) {
+            setTimeout(function() {
+                $('#prod_' + rowCounter).select2('open');
+            }, 100);
+        }
     };
 
     /* Explicit button click binding */
     $(document).on('click', '#btn_add_row', function(e) {
         e.preventDefault();
-        addRow();
+        addRow(true);
     });
 
     /* Enter key on inputs to spawn a new row */
@@ -1038,10 +1040,10 @@ $(document).ready(function() {
             // Check if this input is in the last row, then add a new row
             var isLastRow = $(this).closest('tr').is(':last-child');
             if (isLastRow) {
-                addRow();
+                addRow(true);
             } else {
                 // Focus next row's input or addRow
-                addRow();
+                addRow(true);
             }
         }
     });
