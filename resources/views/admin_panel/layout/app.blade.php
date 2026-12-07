@@ -10,7 +10,7 @@
 
 <head>
     {{-- ✅ Premium CSS Design System --}}
-    <link rel="stylesheet" href="{{ asset('assets/css/custom-premium.css') }}">
+    <link rel="stylesheet" href="{{ asset('assets/css/custom-premium.css') }}?v={{ @filemtime(public_path('assets/css/custom-premium.css')) ?: '2' }}">
     <style>
         /* ─── Layout-level overrides (keep as minimal as possible) ─── */
         .rt_nav_wrapper { min-height: 60px; }
