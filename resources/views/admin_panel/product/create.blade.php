@@ -209,9 +209,12 @@
 
                     <div class="form-section">
                         <!-- Left: Image Area -->
+                        @php
+                            $placeholderSvg = 'data:image/svg+xml;utf8,' . rawurlencode('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120"><rect width="160" height="120" rx="8" fill="#f8fafc"/><g fill="none" stroke="#cbd5e1" stroke-width="2"><rect x="48" y="32" width="64" height="48" rx="6"/><circle cx="66" cy="48" r="5"/><path d="M52 74l18-16 14 12 10-8 14 12"/></g><text x="80" y="98" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#94a3b8">No Image</text></svg>');
+                        @endphp
                         <div class="image-col">
                             <div class="image-box">
-                                <img id="preview" src="{{ asset('assets/images/placeholder-img.png') }}" alt="Product Image">
+                                <img id="preview" src="{{ $placeholderSvg }}" data-placeholder="{{ $placeholderSvg }}" alt="Product Image">
                                 <button type="button" class="close-img" id="clearImageBtn" title="Remove Image">&times;</button>
                             </div>
                             <label class="field-label">Product Image</label>
@@ -677,12 +680,17 @@
             const imageInput = document.getElementById('imageInput');
             const preview = document.getElementById('preview');
             const clearBtn = document.getElementById('clearImageBtn');
-            const placeholder = "{{ asset('assets/images/placeholder-img.png') }}";
+            const placeholder = preview ? preview.dataset.placeholder : '';
 
             if(imageInput) {
                 imageInput.onchange = function() {
                     const [file] = imageInput.files;
                     if (file) {
+                        if (file.size > 5 * 1024 * 1024) {
+                            Swal.fire({ icon: 'warning', title: 'File Too Large', text: 'Please select an image smaller than 5MB.' });
+                            imageInput.value = '';
+                            return;
+                        }
                         const reader = new FileReader();
                         reader.onload = e => { preview.src = e.target.result; };
                         reader.readAsDataURL(file);

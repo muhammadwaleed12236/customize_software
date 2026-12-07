@@ -196,14 +196,20 @@
 
                     <div class="form-section">
                         <!-- Left: Image Area -->
+                        @php
+                            $placeholderSvg = 'data:image/svg+xml;utf8,' . rawurlencode('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120"><rect width="160" height="120" rx="8" fill="#f8fafc"/><g fill="none" stroke="#cbd5e1" stroke-width="2"><rect x="48" y="32" width="64" height="48" rx="6"/><circle cx="66" cy="48" r="5"/><path d="M52 74l18-16 14 12 10-8 14 12"/></g><text x="80" y="98" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#94a3b8">No Image</text></svg>');
+                            $hasProductImage = $product->image && file_exists(public_path('uploads/products/' . $product->image));
+                            $initialPreviewSrc = $hasProductImage ? asset('uploads/products/' . $product->image) : $placeholderSvg;
+                        @endphp
                         <div class="image-col">
                             <div class="image-box">
-                                <img id="preview" src="{{ $product->image ? asset('uploads/products/' . $product->image) : asset('assets/images/placeholder-img.png') }}" alt="Product Image">
+                                <img id="preview" src="{{ $initialPreviewSrc }}" data-placeholder="{{ $placeholderSvg }}" onerror="this.onerror=null; this.src=this.dataset.placeholder;" alt="Product Image">
                                 <button type="button" class="close-img" id="clearImageBtn" title="Remove Image">&times;</button>
                             </div>
                             <label class="field-label">Product Image</label>
                             <input type="file" id="imageInput" name="image" class="custom-input mb-1" accept="image/*">
-                            <p class="text-muted mb-2" style="font-size: 11px;">📌 PNG/JPG up to 2MB</p>
+                            <input type="hidden" name="remove_image" id="removeImageInput" value="0">
+                            <p class="text-muted mb-2" style="font-size: 11px;">📌 PNG/JPG/WEBP up to 5MB</p>
 
                             <!-- Product Type (Side Option) -->
                             <div class="p-2 rounded mt-2" style="background: #f8fafc; border: 1px solid #e2e8f0;">
@@ -676,6 +682,12 @@
             document.getElementById('imageInput').addEventListener('change', function(e) {
                 const file = e.target.files[0];
                 if (file) {
+                    if (file.size > 5 * 1024 * 1024) {
+                        Swal.fire({ icon: 'warning', title: 'File Too Large', text: 'Please select an image smaller than 5MB.' });
+                        this.value = '';
+                        return;
+                    }
+                    document.getElementById('removeImageInput').value = '0';
                     const reader = new FileReader();
                     reader.onload = function(evt) {
                         document.getElementById('preview').src = evt.target.result;
@@ -686,7 +698,9 @@
 
             document.getElementById('clearImageBtn').addEventListener('click', function() {
                 document.getElementById('imageInput').value = '';
-                document.getElementById('preview').src = "{{ asset('assets/images/placeholder-img.png') }}";
+                document.getElementById('removeImageInput').value = '1';
+                const previewEl = document.getElementById('preview');
+                previewEl.src = previewEl.dataset.placeholder;
             });
 
             // 2. Barcode Generator

@@ -292,6 +292,13 @@
         border-radius: 8px;
         object-fit: cover;
         border: 1.5px solid #e2e8f0;
+        cursor: pointer;
+        transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    }
+    .prod-img-thumb:hover {
+        transform: scale(1.08);
+        box-shadow: 0 4px 10px rgba(30, 58, 95, 0.2);
+        border-color: #1e3a5f;
     }
     .prod-no-img {
         width: 44px;
@@ -1151,8 +1158,18 @@
                         @endif
 
                         <td>
-                            @if($product->image)
-                                <img src="{{ asset('uploads/products/' . $product->image) }}" class="prod-img-thumb">
+                            @php
+                                $hasThumbImg = $product->image && file_exists(public_path('uploads/products/' . $product->image));
+                            @endphp
+                            @if($hasThumbImg)
+                                <img src="{{ asset('uploads/products/' . $product->image) }}"
+                                     class="prod-img-thumb"
+                                     data-full-img="{{ asset('uploads/products/' . $product->image) }}"
+                                     data-product-name="{{ $product->item_name }}"
+                                     data-product-code="{{ $product->item_code }}"
+                                     title="Click to enlarge image"
+                                     onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';">
+                                <span class="prod-no-img" style="display:none;"><i class="fas fa-image"></i></span>
                             @else
                                 <span class="prod-no-img"><i class="fas fa-image"></i></span>
                             @endif
@@ -1285,6 +1302,30 @@
             <div class="modal-footer bg-white py-1.5 px-3 border-top d-flex justify-content-between align-items-center">
                 <small class="text-muted" style="font-size: 10.5px;"><i class="fas fa-check-circle mr-1 text-success"></i>100% live inventory parity</small>
                 <button type="button" class="btn btn-sm btn-secondary" data-dismiss="modal" data-bs-dismiss="modal" style="font-size: 11.5px; padding: 3px 12px; border-radius: 6px;">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{{-- ==================== PRODUCT IMAGE ZOOM MODAL ==================== --}}
+<div class="modal fade" id="productImageZoomModal" tabindex="-1" role="dialog" aria-labelledby="zoomModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+        <div class="modal-content border-0 shadow-lg" style="border-radius: 12px; overflow: hidden; background: #ffffff;">
+            <div class="modal-header text-white border-0 px-3 py-2" style="background: linear-gradient(135deg, #1e3a5f 0%, #2c5282 100%);">
+                <div class="d-flex align-items-center" style="gap: 8px;">
+                    <i class="fas fa-search-plus"></i>
+                    <h6 class="modal-title mb-0 font-weight-bold" id="zoomModalTitle" style="font-size: 14px; color: #fff;">Product Image</h6>
+                    <span class="badge badge-light ml-1" id="zoomModalCode" style="font-size: 10.5px; color: #1e3a5f;"></span>
+                </div>
+                <button type="button" class="close text-white" data-dismiss="modal" data-bs-dismiss="modal" aria-label="Close" style="opacity: 0.9; outline: none;">
+                    <span aria-hidden="true" style="font-size: 22px;">&times;</span>
+                </button>
+            </div>
+            <div class="modal-body text-center p-3" style="background: #f8fafc;">
+                <img id="zoomModalImage" src="" alt="Product Enlarged Image" class="img-fluid" style="max-height: 75vh; width: auto; object-fit: contain; border-radius: 10px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12); background: #fff;">
+            </div>
+            <div class="modal-footer bg-white py-2 px-3 border-top d-flex justify-content-end">
+                <button type="button" class="btn btn-sm btn-secondary" data-dismiss="modal" data-bs-dismiss="modal" style="font-size: 12px; padding: 4px 14px; border-radius: 6px;">Close</button>
             </div>
         </div>
     </div>
@@ -2709,5 +2750,26 @@ window.openProductPreview = function() {
     }
     window.print();
 };
+
+// Enlarge product thumbnail in modal on click (delegated for DataTables pagination/search)
+$(document).on('click', '.prod-img-thumb', function(e) {
+    e.preventDefault();
+    e.stopPropagation();
+
+    var imgSrc = $(this).data('full-img') || $(this).attr('src');
+    if (!imgSrc) return;
+
+    var productName = $(this).data('product-name') || 'Product Image';
+    var productCode = $(this).data('product-code') || '';
+
+    $('#zoomModalTitle').text(productName);
+    if (productCode) {
+        $('#zoomModalCode').text(productCode).show();
+    } else {
+        $('#zoomModalCode').hide();
+    }
+    $('#zoomModalImage').attr('src', imgSrc);
+    $('#productImageZoomModal').modal('show');
+});
 </script>
 @endsection

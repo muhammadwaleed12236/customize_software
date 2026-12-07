@@ -14,8 +14,10 @@ use App\Models\WarehouseStock;
 use App\Models\Warehouse;
 use App\Models\Branch;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 use Milon\Barcode\DNS1D;
 use App\Http\Controllers\Concerns\BranchScope;
 use Carbon\Carbon;
@@ -1216,13 +1218,7 @@ public function searchProductsForSalebypagination(Request $request)
         }
 
         // Image upload
-        $imagePath = null;
-        if ($request->hasFile('image')) {
-            $file = $request->file('image');
-            $filename = time() . '.' . $file->getClientOriginalExtension();
-            $file->move(public_path('uploads/products'), $filename);
-            $imagePath = $filename;
-        }
+        $imagePath = $this->handleProductImageUpload($request, null);
 
         $productId = DB::transaction(function () use ($request, $userId, $imagePath) {
 
@@ -1623,12 +1619,7 @@ public function searchProductsForSalebypagination(Request $request)
         }
 
         // Image handle
-        $imagePath = $product->image;
-        if ($request->hasFile('image')) {
-            $imageName = time() . '.' . $request->image->extension();
-            $request->image->move(public_path('uploads/products'), $imageName);
-            $imagePath = $imageName;
-        }
+        $imagePath = $this->handleProductImageUpload($request, $product->image);
 
         $canManagePrices = $this->canManagePrices();
 
@@ -3812,6 +3803,58 @@ public function searchProductsForSalebypagination(Request $request)
             }
             return back()->with('error', 'Delete failed: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Handle product image upload, validation, and optional removal.
+     */
+    private function handleProductImageUpload(Request $request, ?string $existingImage = null): ?string
+    {
+        $uploadDir = public_path('uploads/products');
+
+        // Catch PHP-level upload failures (e.g., UPLOAD_ERR_INI_SIZE) before hasFile() silently ignores them
+        if ($request->files->has('image')) {
+            $rawFile = $request->file('image');
+            if ($rawFile && !$rawFile->isValid()) {
+                throw ValidationException::withMessages([
+                    'image' => 'Product image upload failed: ' . $rawFile->getErrorMessage(),
+                ]);
+            }
+        }
+
+        if ($request->hasFile('image')) {
+            $request->validate([
+                'image' => 'image|mimes:jpeg,png,jpg,gif,webp|max:5120',
+            ]);
+
+            $file = $request->file('image');
+            File::ensureDirectoryExists($uploadDir, 0755, true);
+
+            $ext = strtolower($file->getClientOriginalExtension() ?: $file->extension() ?: 'jpg');
+            $filename = time() . '_' . uniqid() . '.' . $ext;
+            $file->move($uploadDir, $filename);
+
+            if (!empty($existingImage)) {
+                $oldPath = $uploadDir . DIRECTORY_SEPARATOR . basename($existingImage);
+                if (File::isFile($oldPath)) {
+                    @File::delete($oldPath);
+                }
+            }
+
+            return $filename;
+        }
+
+        if ($request->input('remove_image') === '1') {
+            if (!empty($existingImage)) {
+                $oldPath = $uploadDir . DIRECTORY_SEPARATOR . basename($existingImage);
+                if (File::isFile($oldPath)) {
+                    @File::delete($oldPath);
+                }
+            }
+            return null;
+        }
+
+        return $existingImage;
     }
 
     /**
