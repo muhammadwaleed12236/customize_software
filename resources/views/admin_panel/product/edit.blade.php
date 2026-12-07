@@ -926,7 +926,8 @@
                 const cat = $('#category-dropdown').val();
                 const model = $('#model').val() ? $('#model').val().trim() : '';
                 const hsCode = $('#hs_code').val() ? $('#hs_code').val().trim() : '';
-                const unit = $('#unit_select').val();
+                const isCustomizePack = $('#packing_type').val() === 'Customize';
+                const unit = isCustomizePack ? $('#unit_select').val() : $('#unit_hidden_standard').val();
                 if (!name || !cat) {
                     e.preventDefault();
                     Swal.fire({ icon: 'warning', title: 'Missing Info', text: 'Product name and category are required.' });
