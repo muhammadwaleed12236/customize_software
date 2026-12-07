@@ -67,9 +67,10 @@ class ProductImageUploadTest extends TestCase
     protected function tearDown(): void
     {
         foreach ($this->createdFiles as $filename) {
-            $path = public_path('uploads/products/' . $filename);
-            if (File::exists($path)) {
-                @File::delete($path);
+            foreach ([public_path('uploads/products/' . $filename), base_path('uploads/products/' . $filename)] as $path) {
+                if (File::exists($path)) {
+                    @File::delete($path);
+                }
             }
         }
         parent::tearDown();
@@ -125,6 +126,11 @@ class ProductImageUploadTest extends TestCase
         $this->createdFiles[] = $product->image;
 
         $this->assertFileExists(public_path('uploads/products/' . $product->image));
+        $this->assertFileExists(base_path('uploads/products/' . $product->image));
+
+        // Verify fallback image route works for shared hosting
+        $imgResp = $this->get('/uploads/products/' . $product->image);
+        $imgResp->assertStatus(200);
 
         // Verify edit page now renders the saved image URL
         $editAfter = $this->actingAs($this->user)->get(route('products.edit', $product->id));

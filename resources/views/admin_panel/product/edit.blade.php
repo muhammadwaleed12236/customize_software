@@ -198,7 +198,7 @@
                         <!-- Left: Image Area -->
                         @php
                             $placeholderSvg = 'data:image/svg+xml;utf8,' . rawurlencode('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120"><rect width="160" height="120" rx="8" fill="#f8fafc"/><g fill="none" stroke="#cbd5e1" stroke-width="2"><rect x="48" y="32" width="64" height="48" rx="6"/><circle cx="66" cy="48" r="5"/><path d="M52 74l18-16 14 12 10-8 14 12"/></g><text x="80" y="98" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#94a3b8">No Image</text></svg>');
-                            $hasProductImage = $product->image && file_exists(public_path('uploads/products/' . $product->image));
+                            $hasProductImage = $product->image && (file_exists(public_path('uploads/products/' . $product->image)) || file_exists(base_path('uploads/products/' . $product->image)));
                             $initialPreviewSrc = $hasProductImage ? asset('uploads/products/' . $product->image) : $placeholderSvg;
                         @endphp
                         <div class="image-col">

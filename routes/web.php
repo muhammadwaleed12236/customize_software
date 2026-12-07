@@ -854,4 +854,15 @@ Route::get('/dc-find/{invoice}', [SaleController::class, 'finddc'])
         Route::post('/{id}/dismiss', [NotificationController::class, 'dismiss'])->name('notifications.dismiss');
     });
 // });
+// Fallback image route for shared hosting where docroot is project root instead of /public
+Route::get('/uploads/products/{filename}', function ($filename) {
+    $safeName = basename($filename);
+    foreach ([public_path('uploads/products/' . $safeName), base_path('uploads/products/' . $safeName)] as $path) {
+        if (is_file($path)) {
+            return response()->file($path);
+        }
+    }
+    abort(404);
+})->where('filename', '[A-Za-z0-9._-]+');
+
 require __DIR__ . '/auth.php';

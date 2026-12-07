@@ -1159,7 +1159,7 @@
 
                         <td>
                             @php
-                                $hasThumbImg = $product->image && file_exists(public_path('uploads/products/' . $product->image));
+                                $hasThumbImg = $product->image && (file_exists(public_path('uploads/products/' . $product->image)) || file_exists(base_path('uploads/products/' . $product->image)));
                             @endphp
                             @if($hasThumbImg)
                                 <img src="{{ asset('uploads/products/' . $product->image) }}"

@@ -3807,10 +3807,13 @@ public function searchProductsForSalebypagination(Request $request)
 
     /**
      * Handle product image upload, validation, and optional removal.
+     * Syncs to both public_path('uploads/products') and base_path('uploads/products')
+     * so images work whether the web server docroot is /public (local) or project root (shared hosting).
      */
     private function handleProductImageUpload(Request $request, ?string $existingImage = null): ?string
     {
-        $uploadDir = public_path('uploads/products');
+        $publicDir = public_path('uploads/products');
+        $rootDir   = base_path('uploads/products');
 
         // Catch PHP-level upload failures (e.g., UPLOAD_ERR_INI_SIZE) before hasFile() silently ignores them
         if ($request->files->has('image')) {
@@ -3828,16 +3831,24 @@ public function searchProductsForSalebypagination(Request $request)
             ]);
 
             $file = $request->file('image');
-            File::ensureDirectoryExists($uploadDir, 0755, true);
+            File::ensureDirectoryExists($publicDir, 0755, true);
 
             $ext = strtolower($file->getClientOriginalExtension() ?: $file->extension() ?: 'jpg');
             $filename = time() . '_' . uniqid() . '.' . $ext;
-            $file->move($uploadDir, $filename);
+            $file->move($publicDir, $filename);
+
+            // Mirror to root uploads/products if base_path() != public_path()
+            if (realpath($publicDir) !== realpath($rootDir)) {
+                File::ensureDirectoryExists($rootDir, 0755, true);
+                @File::copy($publicDir . DIRECTORY_SEPARATOR . $filename, $rootDir . DIRECTORY_SEPARATOR . $filename);
+            }
 
             if (!empty($existingImage)) {
-                $oldPath = $uploadDir . DIRECTORY_SEPARATOR . basename($existingImage);
-                if (File::isFile($oldPath)) {
-                    @File::delete($oldPath);
+                foreach ([$publicDir, $rootDir] as $dir) {
+                    $oldPath = $dir . DIRECTORY_SEPARATOR . basename($existingImage);
+                    if (File::isFile($oldPath)) {
+                        @File::delete($oldPath);
+                    }
                 }
             }
 
@@ -3846,9 +3857,11 @@ public function searchProductsForSalebypagination(Request $request)
 
         if ($request->input('remove_image') === '1') {
             if (!empty($existingImage)) {
-                $oldPath = $uploadDir . DIRECTORY_SEPARATOR . basename($existingImage);
-                if (File::isFile($oldPath)) {
-                    @File::delete($oldPath);
+                foreach ([$publicDir, $rootDir] as $dir) {
+                    $oldPath = $dir . DIRECTORY_SEPARATOR . basename($existingImage);
+                    if (File::isFile($oldPath)) {
+                        @File::delete($oldPath);
+                    }
                 }
             }
             return null;
