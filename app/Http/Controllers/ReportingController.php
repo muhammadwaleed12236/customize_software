@@ -6801,4 +6801,151 @@ class ReportingController extends Controller
             ]
         ]);
     }
+
+    /**
+     * Product Rate Ledger (Wholesale & Purchase Rate History) - View
+     */
+    public function rateLedger()
+    {
+        \App\Services\ProductRateHistoryService::ensureTableExists();
+        \App\Services\ProductRateHistoryService::backfillIfEmpty();
+
+        $user = Auth::user();
+        $isSuperAdmin = $user && $user->hasRole('super admin');
+        $userBranchId = $user ? (int)$user->branch_id : null;
+
+        $productsQuery = Product::orderBy('item_name');
+        if (!$isSuperAdmin && $userBranchId) {
+            $productsQuery->where('branch_id', $userBranchId);
+        }
+        $products = $productsQuery->get(['id', 'item_code', 'item_name', 'model', 'wholesale_price']);
+
+        $branches = $isSuperAdmin
+            ? Branch::orderBy('name')->get(['id', 'name'])
+            : ($userBranchId ? Branch::where('id', $userBranchId)->orderBy('name')->get(['id', 'name']) : collect());
+
+        return view('admin_panel.reporting.rate_ledger', compact('products', 'branches', 'isSuperAdmin'));
+    }
+
+    /**
+     * Product Rate Ledger - AJAX Data Fetch with Date, Product & Rate Filters
+     */
+    public function fetchRateLedger(Request $request)
+    {
+        \App\Services\ProductRateHistoryService::ensureTableExists();
+        \App\Services\ProductRateHistoryService::backfillIfEmpty();
+
+        $user = Auth::user();
+        $isSuperAdmin = $user && $user->hasRole('super admin');
+        $userBranchId = $user ? (int)$user->branch_id : null;
+
+        $query = \App\Models\ProductRateHistory::query()
+            ->leftJoin('products', 'products.id', '=', 'product_rate_histories.product_id')
+            ->leftJoin('branches', 'branches.id', '=', 'product_rate_histories.branch_id')
+            ->leftJoin('users', 'users.id', '=', 'product_rate_histories.changed_by')
+            ->select([
+                'product_rate_histories.*',
+                'products.item_name',
+                'products.item_code',
+                'products.model',
+                'branches.name as branch_name',
+                'users.name as changed_by_name',
+            ]);
+
+        if (!$isSuperAdmin && $userBranchId) {
+            $query->where('product_rate_histories.branch_id', $userBranchId);
+        } elseif ($isSuperAdmin && $request->filled('branch_id')) {
+            $query->where('product_rate_histories.branch_id', (int)$request->branch_id);
+        }
+
+        if ($request->filled('product_id')) {
+            $query->where('product_rate_histories.product_id', (int)$request->product_id);
+        }
+
+        if ($request->filled('from_date')) {
+            $query->whereDate('product_rate_histories.changed_at', '>=', $request->from_date);
+        }
+        if ($request->filled('to_date')) {
+            $query->whereDate('product_rate_histories.changed_at', '<=', $request->to_date);
+        }
+
+        $rateType = $request->input('rate_type', 'all');
+        $minRate  = $request->filled('min_rate') ? (float)$request->min_rate : null;
+        $maxRate  = $request->filled('max_rate') ? (float)$request->max_rate : null;
+
+        if ($minRate !== null || $maxRate !== null) {
+            $query->where(function ($q) use ($rateType, $minRate, $maxRate) {
+                if ($rateType === 'wholesale') {
+                    if ($minRate !== null) $q->where('product_rate_histories.wholesale_rate', '>=', $minRate);
+                    if ($maxRate !== null) $q->where('product_rate_histories.wholesale_rate', '<=', $maxRate);
+                } elseif ($rateType === 'purchase') {
+                    if ($minRate !== null) $q->where('product_rate_histories.purchase_rate', '>=', $minRate);
+                    if ($maxRate !== null) $q->where('product_rate_histories.purchase_rate', '<=', $maxRate);
+                } else {
+                    $q->where(function ($sub) use ($minRate, $maxRate) {
+                        if ($minRate !== null) $sub->where('product_rate_histories.wholesale_rate', '>=', $minRate);
+                        if ($maxRate !== null) $sub->where('product_rate_histories.wholesale_rate', '<=', $maxRate);
+                    })->orWhere(function ($sub) use ($minRate, $maxRate) {
+                        if ($minRate !== null) $sub->where('product_rate_histories.purchase_rate', '>=', $minRate);
+                        if ($maxRate !== null) $sub->where('product_rate_histories.purchase_rate', '<=', $maxRate);
+                    });
+                }
+            });
+        }
+
+        if ($request->filled('search')) {
+            $term = trim((string)$request->search);
+            $query->where(function ($q) use ($term) {
+                $q->where('products.item_name', 'like', "%{$term}%")
+                  ->orWhere('products.item_code', 'like', "%{$term}%")
+                  ->orWhere('products.model', 'like', "%{$term}%")
+                  ->orWhere('product_rate_histories.reference_no', 'like', "%{$term}%");
+            });
+        }
+
+        $entries = $query
+            ->orderByDesc('product_rate_histories.changed_at')
+            ->orderByDesc('product_rate_histories.id')
+            ->limit(1000)
+            ->get();
+
+        $rows = $entries->map(function ($e) {
+            $wsDiff = $e->old_wholesale_rate !== null ? round((float)$e->wholesale_rate - (float)$e->old_wholesale_rate, 2) : null;
+            $prDiff = $e->old_purchase_rate !== null ? round((float)$e->purchase_rate - (float)$e->old_purchase_rate, 2) : null;
+
+            return [
+                'id'                 => $e->id,
+                'product_id'         => $e->product_id,
+                'item_code'          => $e->item_code ?? '-',
+                'product_name'       => $e->item_name ?? 'Deleted Product',
+                'model'              => $e->model ?? '',
+                'branch_name'        => $e->branch_name ?? '-',
+                'wholesale_rate'     => (float)$e->wholesale_rate,
+                'old_wholesale_rate' => $e->old_wholesale_rate !== null ? (float)$e->old_wholesale_rate : null,
+                'wholesale_diff'     => $wsDiff,
+                'purchase_rate'      => (float)$e->purchase_rate,
+                'old_purchase_rate'  => $e->old_purchase_rate !== null ? (float)$e->old_purchase_rate : null,
+                'purchase_diff'      => $prDiff,
+                'source_type'        => $e->source_type,
+                'reference_no'       => $e->reference_no ?? '-',
+                'changed_by'         => $e->changed_by_name ?? 'System',
+                'changed_date'       => $e->changed_at ? \Carbon\Carbon::parse($e->changed_at)->format('d M, Y') : '-',
+                'changed_time'       => $e->changed_at ? \Carbon\Carbon::parse($e->changed_at)->format('h:i A') : '',
+                'changed_at_raw'     => $e->changed_at ? \Carbon\Carbon::parse($e->changed_at)->toDateTimeString() : '',
+            ];
+        });
+
+        $summary = [
+            'total_entries'    => $rows->count(),
+            'distinct_products'=> $rows->pluck('product_id')->unique()->count(),
+            'avg_wholesale'    => $rows->count() > 0 ? round($rows->avg('wholesale_rate'), 2) : 0,
+            'avg_purchase'     => $rows->count() > 0 ? round($rows->avg('purchase_rate'), 2) : 0,
+            'latest_date'      => $rows->first()['changed_date'] ?? '-',
+        ];
+
+        return response()->json([
+            'rows'    => $rows->values(),
+            'summary' => $summary,
+        ]);
+    }
 }

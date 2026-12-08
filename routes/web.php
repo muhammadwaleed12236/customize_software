@@ -388,6 +388,8 @@ Route::get('/check-product-name', [ProductController::class, 'checkProductName']
     // products
 
     route::get('/Purchase', [PurchaseController::class, 'index'])->middleware('permission:purchase.view')->name('Purchase.home');
+    Route::get('/purchase/voided', [PurchaseController::class, 'voidedIndex'])->middleware('permission:purchase.view')->name('purchase.voided');
+    Route::get('/purchase/{id}/voided-view', [PurchaseController::class, 'voidedShow'])->middleware('permission:purchase.view')->name('purchase.voided.show');
     route::get('/Purchase/{id}/pending', [PurchaseController::class, 'showPending'])->middleware('permission:purchase.view')->name('purchase.pending');
     route::get('/add/Purchase', [PurchaseController::class, 'add_purchase'])->middleware('permission:purchase.create')->name('add_purchase');
     
@@ -399,11 +401,15 @@ Route::get('/check-product-name', [ProductController::class, 'checkProductName']
     Route::get('/purchase/{id}/edit', [PurchaseController::class, 'edit'])->middleware('permission:purchase.edit')->name('purchase.edit');
     Route::put('/purchase/{id}', [PurchaseController::class, 'update'])->middleware('permission:purchase.edit')->name('purchase.update');
     Route::delete('/purchase/{id}', [PurchaseController::class, 'destroy'])->middleware('permission:purchase.delete')->name('purchase.destroy');
+    Route::post('/purchase/{id}/void', [PurchaseController::class, 'voidPurchase'])->middleware('permission:purchase.delete|purchase.edit')->name('purchase.void');
     Route::post('/search_products', [ProductController::class, 'searchProducts'])->middleware('permission:product.view')->name('search_products');
     Route::get('/purchase/{id}/invoice', [PurchaseController::class, 'Invoice'])->middleware('permission:purchase.invoice')->name('purchase.invoice');
+    Route::get('/purchase/{id}/thermal-invoice', [PurchaseController::class, 'thermalInvoice'])->middleware('permission:purchase.invoice')->name('purchase.thermal');
     Route::post('/purchase/{id}/pay', [PurchaseController::class, 'payPurchase'])->middleware('permission:purchase.create|purchase.edit')->name('purchase.pay');
 
     Route::get('purchase/return', [PurchaseController::class, 'purchaseReturnIndex'])->middleware('permission:purchase.return.view')->name('purchase.return.index');
+    Route::get('direct-purchase-return/create', [PurchaseController::class, 'createDirectReturn'])->middleware('permission:purchase.return.create')->name('purchase.direct_return.create');
+    Route::post('direct-purchase-return/store', [PurchaseController::class, 'storeDirectReturn'])->middleware('permission:purchase.return.create')->name('purchase.direct_return.store');
     Route::get('purchase/return/{id}', [PurchaseController::class, 'showReturnForm'])->middleware('permission:purchase.return.view')->name('purchase.return.show');
     Route::post('purchase/return/store', [PurchaseController::class, 'storeReturn'])->middleware('permission:purchase.return.create|purchase.return.edit')->name('purchase.return.store');
     Route::get('/getPartyList', [PurchaseController::class, 'getPartyList'])->name('party.list');
@@ -764,6 +770,10 @@ Route::get('/dc-find/{invoice}', [SaleController::class, 'finddc'])
     // ✅ Product Stock Movement Ledger (ERP Cardex)
     Route::get('/report/product-ledger', [ReportingController::class, 'product_ledger'])->middleware('permission:report.product.ledger.view')->name('report.product_ledger');
     Route::match(['get', 'post'], '/report/product-ledger/fetch', [ReportingController::class, 'fetch_product_ledger'])->middleware('permission:report.product.ledger.view')->name('report.product_ledger.fetch');
+
+    // ✅ Product Rate Ledger (Wholesale & Purchase Rate History)
+    Route::get('/report/rate-ledger', [ReportingController::class, 'rateLedger'])->middleware('permission:report.product.ledger.view')->name('report.rate_ledger');
+    Route::match(['get', 'post'], '/report/rate-ledger/fetch', [ReportingController::class, 'fetchRateLedger'])->middleware('permission:report.product.ledger.view')->name('report.rate_ledger.fetch');
 
     Route::get('report/purchase', [ReportingController::class, 'purchase_report'])->middleware('permission:report.purchase.view')->name('report.purchase');
     Route::post('report/purchase/fetch', [ReportingController::class, 'fetchPurchaseReport'])->middleware('permission:report.purchase.view')->name('report.purchase.fetch');

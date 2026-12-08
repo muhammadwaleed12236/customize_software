@@ -41,9 +41,16 @@
                 <h4 class="fw-bold mb-0">Purchase Returns</h4>
                 <small class="text-muted">Browse historical debit notes and goods returned to suppliers</small>
             </div>
-            <a href="{{ route('Purchase.home') }}" class="btn btn-primary px-4 fw-bold shadow-sm">
-                <i class="fa fa-arrow-left me-2"></i> Back to Purchases
-            </a>
+            <div class="d-flex gap-2">
+                @can('purchase.return.create')
+                <a href="{{ route('purchase.direct_return.create') }}" class="btn btn-success px-4 fw-bold shadow-sm">
+                    <i class="fa fa-plus me-2"></i> Direct Purchase Return
+                </a>
+                @endcan
+                <a href="{{ route('Purchase.home') }}" class="btn btn-primary px-4 fw-bold shadow-sm">
+                    <i class="fa fa-arrow-left me-2"></i> Back to Purchases
+                </a>
+            </div>
         </div>
 
         @if (session('success'))
@@ -81,7 +88,7 @@
                             <td class="text-start">
                                 <div class="fw-bold text-dark">{{ $return->vendor->name ?? 'N/A' }}</div>
                                 <div class="small text-muted"><i class="fa fa-warehouse me-1"></i> 
-                                    {{ $return->warehouse->warehouse_name ?? 'N/A' }}
+                                    {{ $return->warehouse->warehouse_name ?? 'Shop' }}
                                 </div>
                             </td>
                             <td>

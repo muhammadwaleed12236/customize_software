@@ -893,11 +893,8 @@
                                                         </td>
                                                     @endif
 
-                                                    @php
-                                                        $canManageSalePrice = auth()->check() && auth()->user()->hasRole(['super admin', 'admin']);
-                                                    @endphp
                                                     <td class="col-price-p">
-                                                        <input type="text" class="form-control visible-price retail-price text-end {{ !$canManageSalePrice ? 'input-readonly' : '' }}" name="retail_price[]" value="{{ number_format($item['retail_price'] ?? 0, 2, '.', '') }}" placeholder="0" style="width: 100%;" {{ !$canManageSalePrice ? 'readonly' : '' }}>
+                                                        <input type="text" class="form-control visible-price retail-price text-end" name="retail_price[]" value="{{ number_format($item['retail_price'] ?? 0, 2, '.', '') }}" placeholder="0" style="width: 100%;">
                                                         <input type="hidden" class="price-per-piece" name="price_per_piece[]" value="{{ number_format($item['retail_price'] ?? 0, 2, '.', '') }}">
                                                     </td>
 
@@ -1649,7 +1646,7 @@
                         </td>
                         ${wattCellHtml}
                         <td class="col-price-p">
-                            <input type="text" class="form-control visible-price retail-price text-end {{ !(auth()->check() && auth()->user()->hasRole(['super admin', 'admin'])) ? 'input-readonly' : '' }}" name="retail_price[]" placeholder="0" style="width: 100%;" {{ !(auth()->check() && auth()->user()->hasRole(['super admin', 'admin'])) ? 'readonly' : '' }}>
+                            <input type="text" class="form-control visible-price retail-price text-end" name="retail_price[]" placeholder="0" style="width: 100%;">
                             <input type="hidden" class="price-per-piece" name="price_per_piece[]">
                         </td>
                         ${discCellHtml}

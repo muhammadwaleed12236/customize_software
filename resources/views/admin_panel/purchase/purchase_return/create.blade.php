@@ -43,6 +43,61 @@
     
     .validation-badge { font-size: 0.7rem; font-weight: 700; border-radius: 0.25rem; padding: 0.2rem 0.5rem; margin-top: 0.25rem; display: none; }
     .validation-badge.error { background: #fee2e2; color: #ef4444; }
+
+    /* Clean segmented toggle for Shop / Warehouse matching .fi inputs */
+    .return-loc-toggle {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px;
+        border: 1.5px solid #e2e8f0;
+        border-radius: 0.75rem;
+        background-color: #f8fafc;
+        min-height: 48px;
+    }
+    .return-loc-option {
+        flex: 1 1 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        margin: 0;
+        padding: 0.45rem 0.6rem;
+        border-radius: 0.55rem;
+        font-size: 0.85rem;
+        font-weight: 700;
+        color: #475569;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        white-space: nowrap;
+        user-select: none;
+    }
+    .return-loc-option input[type="radio"] {
+        margin: 0 !important;
+        position: static !important;
+        float: none !important;
+        width: 15px;
+        height: 15px;
+        accent-color: #4f46e5;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+    .return-loc-option.active {
+        background: #ffffff;
+        color: #4f46e5;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        border: 1px solid #c7d2fe;
+    }
+    select.fi-select {
+        height: auto !important;
+        min-height: 48px;
+        line-height: 1.45 !important;
+        padding: 0.7rem 2.25rem 0.7rem 1rem !important;
+        background-color: #ffffff;
+        border-color: #c7d2fe;
+        color: #1e293b;
+        font-weight: 600;
+    }
 </style>
 
 <div class="main-content">
@@ -62,7 +117,6 @@
             @csrf
             <input type="hidden" name="purchase_id" value="{{ $purchase->id }}">
             <input type="hidden" name="vendor_id" value="{{ $purchase->vendor_id }}">
-            <input type="hidden" name="warehouse_id" value="{{ $purchase->warehouse_id }}">
 
             @if ($errors->any())
                 <div class="alert alert-danger border-0 shadow-sm mb-4">
@@ -83,15 +137,16 @@
                 </div>
 
                 <div class="card-body p-3 p-lg-4">
-                    <!-- Header Purchase Info (Read-only) -->
+                    @php
+                        $defaultLocationType = old('return_location_type', !empty($purchase->warehouse_id) ? 'warehouse' : 'shop');
+                        $selectedWarehouseId = old('warehouse_id', $purchase->warehouse_id);
+                    @endphp
+
+                    <!-- Header Purchase Info & Return Location -->
                     <div class="row g-3 mb-4">
                         <div class="col-md-3">
                             <label class="section-label">Vendor / Supplier</label>
                             <input type="text" class="fi" value="{{ $purchase->vendor->name ?? $purchase->vendor_name ?? 'N/A' }}" readonly>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="section-label">Warehouse</label>
-                            <input type="text" class="fi" value="{{ $purchase->warehouse->warehouse_name ?? 'N/A' }}" readonly>
                         </div>
                         <div class="col-md-3">
                             <label class="section-label">Branch</label>
@@ -99,7 +154,50 @@
                         </div>
                         <div class="col-md-3">
                             <label class="section-label">Return Date</label>
-                            <input type="date" name="return_date" class="fi" value="{{ date('Y-m-d') }}" required>
+                            <input type="date" name="return_date" class="fi" value="{{ old('return_date', date('Y-m-d')) }}" required>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="section-label">Return From (Stock Location)</label>
+                            <div class="return-loc-toggle">
+                                <label class="return-loc-option {{ $defaultLocationType === 'shop' ? 'active' : '' }}" for="locShop">
+                                    <input class="d-none return-location-radio" type="radio" name="return_location_type" id="locShop" value="shop" {{ $defaultLocationType === 'shop' ? 'checked' : '' }}>
+                                    <i class="fa fa-store"></i>
+                                    <span>Shop</span>
+                                </label>
+                                <label class="return-loc-option {{ $defaultLocationType === 'warehouse' ? 'active' : '' }}" for="locWarehouse">
+                                    <input class="d-none return-location-radio" type="radio" name="return_location_type" id="locWarehouse" value="warehouse" {{ $defaultLocationType === 'warehouse' ? 'checked' : '' }}>
+                                    <i class="fa fa-warehouse"></i>
+                                    <span>Warehouse</span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="col-12" id="warehouseSelectWrapper" style="{{ $defaultLocationType === 'warehouse' ? '' : 'display:none;' }}">
+                            <div class="p-3 rounded-4 border" style="background: #f8fafc; border-color: #e0e7ff !important;">
+                                <div class="row align-items-center g-2">
+                                    <div class="col-md-5 col-lg-4">
+                                        <label class="section-label mb-1">
+                                            <i class="fa fa-warehouse text-primary me-1"></i>
+                                            Select Warehouse ({{ $purchase->branch->name ?? 'Branch' }}) <span class="text-danger">*</span>
+                                        </label>
+                                        <select name="warehouse_id" id="warehouse_id" class="fi fi-select form-select" {{ $defaultLocationType === 'warehouse' ? 'required' : 'disabled' }}>
+                                            <option value="">-- Select Warehouse --</option>
+                                            @forelse($branchWarehouses as $wh)
+                                                <option value="{{ $wh->id }}" {{ (string)$selectedWarehouseId === (string)$wh->id ? 'selected' : '' }}>
+                                                    {{ $wh->warehouse_name }}
+                                                </option>
+                                            @empty
+                                                <option value="" disabled>No warehouses assigned to this branch</option>
+                                            @endforelse
+                                        </select>
+                                    </div>
+                                    <div class="col-md-7 col-lg-8">
+                                        <small class="text-muted d-block mt-md-3">
+                                            <i class="fa fa-info-circle text-primary me-1"></i>
+                                            Returned items will be deducted from the selected warehouse of <strong>{{ $purchase->branch->name ?? 'this branch' }}</strong>.
+                                        </small>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -152,7 +250,8 @@
                                     <th style="width: 10%; text-align: right;">Unit Price</th>
                                     <th style="width: 10%; text-align: right;">Item Disc</th>
                                     <th style="width: 10%; text-align: center;">Return Qty</th>
-                                    <th style="width: 15%; text-align: right;">Line Total</th>
+                                    <th style="width: 12%; text-align: right;">Line Total</th>
+                                    <th style="width: 6%; text-align: center;">Action</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -190,6 +289,9 @@
                                                     Fully Returned
                                                 </span>
                                             @endif
+                                            <span class="badge location-stock-badge px-2 py-0.5" style="font-size: 0.65rem; background:#f1f5f9; color:#334155; border:1px solid #cbd5e1;" data-product-id="{{ $first->product_id }}">
+                                                Stock: --
+                                            </span>
                                         </div>
                                         
                                         <!-- Hidden Inputs -->
@@ -220,6 +322,12 @@
                                     
                                     <td class="text-end fw-bold text-dark line-total-display">
                                         0.00
+                                    </td>
+
+                                    <td class="text-center">
+                                        <button type="button" class="btn btn-sm btn-outline-danger btn-remove-return-row" title="Remove Item" style="border-radius: 6px; padding: 2px 8px;">
+                                            <i class="fa fa-times"></i>
+                                        </button>
                                     </td>
                                 </tr>
                                 @endforeach
@@ -338,9 +446,85 @@
             calculateTotals();
         });
 
+        // Remove individual item row so user can return only selected product(s)
+        $(document).on('click', '.btn-remove-return-row', function() {
+            if ($('.item-row').length <= 1) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Cannot Remove',
+                    text: 'At least one product row must remain in the return form.'
+                });
+                return;
+            }
+            $(this).closest('.item-row').remove();
+            calculateTotals();
+        });
+
+        const locationStockMap = @json($locationStockMap ?? []);
+
+        function updateLocationStockBadges() {
+            const locType = $('input[name="return_location_type"]:checked').val();
+            const whId = $('#warehouse_id').val();
+            $('.location-stock-badge').each(function() {
+                const pid = String($(this).data('product-id'));
+                const entry = locationStockMap[pid] || { shop: 0, warehouses: {} };
+                let qty = null;
+                let locLabel = 'Shop';
+                if (locType === 'shop') {
+                    qty = parseFloat(entry.shop || 0);
+                    locLabel = 'Shop';
+                } else if (whId) {
+                    qty = parseFloat((entry.warehouses && entry.warehouses[String(whId)]) || 0);
+                    locLabel = $('#warehouse_id option:selected').text().trim() || 'Warehouse';
+                }
+                if (qty === null || isNaN(qty)) {
+                    $(this)
+                        .text('Select warehouse to view stock')
+                        .css({ background: '#f1f5f9', color: '#475569', borderColor: '#cbd5e1' });
+                } else if (qty <= 0) {
+                    $(this)
+                        .text(locLabel + ' Stock: 0')
+                        .css({ background: '#fee2e2', color: '#b91c1c', borderColor: '#fecaca' });
+                } else {
+                    $(this)
+                        .text(locLabel + ' Stock: ' + qty)
+                        .css({ background: '#dcfce7', color: '#15803d', borderColor: '#bbf7d0' });
+                }
+            });
+        }
+
+        // Toggle Shop vs Warehouse dropdown
+        function syncReturnLocationUI() {
+            const locType = $('input[name="return_location_type"]:checked').val();
+            $('.return-loc-option').removeClass('active');
+            $('input[name="return_location_type"]:checked').closest('.return-loc-option').addClass('active');
+            if (locType === 'warehouse') {
+                $('#warehouseSelectWrapper').slideDown(150);
+                $('#warehouse_id').prop('disabled', false).prop('required', true);
+            } else {
+                $('#warehouseSelectWrapper').slideUp(150);
+                $('#warehouse_id').prop('required', false).prop('disabled', true).val('');
+            }
+            updateLocationStockBadges();
+        }
+
+        $(document).on('change', '.return-location-radio', syncReturnLocationUI);
+        $(document).on('change', '#warehouse_id', updateLocationStockBadges);
+        syncReturnLocationUI();
+
         // Submit confirmation
         $('#returnForm').on('submit', function(e) {
             e.preventDefault();
+
+            const locType = $('input[name="return_location_type"]:checked').val();
+            if (locType === 'warehouse' && !$('#warehouse_id').val()) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Warehouse Required',
+                    text: 'Please select a warehouse for this purchase return.'
+                });
+                return;
+            }
             
             Swal.fire({
                 title: 'Are you sure?',

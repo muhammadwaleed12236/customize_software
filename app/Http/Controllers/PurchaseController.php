@@ -641,6 +641,19 @@ class PurchaseController extends Controller
                         'updated_at' => now(),
                     ]);
                 }
+
+                // Track purchase rate change in Product Rate Ledger
+                \App\Services\ProductRateHistoryService::recordChange(
+                    (int)$pid,
+                    null,
+                    (float)$price,
+                    'purchase_invoice',
+                    $purchase->invoice_no,
+                    (int)$branchId,
+                    auth()->id(),
+                    $purchase->purchase_date ?? now(),
+                    true
+                );
             }
 
             // totals
@@ -807,6 +820,10 @@ class PurchaseController extends Controller
                         }
                     }
                 }
+            }
+
+            if ($vendorId) {
+                $this->recalculateLedgerBalances((int)$vendorId);
             }
 
             // link gatepass -> purchase (and keep status)
@@ -1513,6 +1530,18 @@ class PurchaseController extends Controller
                         'loose_piece'   => $loosePieces[$i] ?? null,
                     ]);
 
+                    \App\Services\ProductRateHistoryService::recordChange(
+                        (int)$pid,
+                        null,
+                        (float)$price,
+                        'purchase_edit',
+                        $purchase->invoice_no,
+                        (int)$branchId,
+                        auth()->id(),
+                        $purchase->purchase_date ?? now(),
+                        true
+                    );
+
                     // --- 2. APPLY NEW STOCKS (for local purchases) ---
                     if ($shouldUpdateStock) {
                         $newIpp = (float)($itemsPerPieces[$i] ?? 0);
@@ -1820,22 +1849,85 @@ class PurchaseController extends Controller
 
     public function destroy($id)
     {
-        DB::transaction(function () use ($id) {
-            $purchase = Purchase::with('items')->findOrFail($id);
+        try {
+            DB::transaction(function () use ($id) {
+                $purchase = Purchase::with('items')->findOrFail($id);
+                $this->reverseAndDeletePurchase($purchase, 'PURCHASE_DELETE', 'Delete purchase (reverse)');
+            });
 
-            $branchId    = (int)($purchase->branch_id ?? 1);
-            $warehouseId = (int)($purchase->warehouse_id);
+            return redirect()->back()->with('success', 'Purchase deleted successfully.');
+        } catch (\RuntimeException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+    }
 
-            // linked to gatepass? then NO stock changes
-            $isLinkedToGatepass = \App\Models\InwardGatepass::where('purchase_id', $purchase->id)->exists();
+    /**
+     * Void a Purchase Invoice and atomically reverse all stock, PO, payment vouchers,
+     * account ledger balances, gatepass links, and vendor ledger entries.
+     */
+    public function voidPurchase(Request $request, $id)
+    {
+        try {
+            $invoiceNo = '';
+            DB::transaction(function () use ($id, &$invoiceNo) {
+                $purchase = Purchase::with('items')->findOrFail($id);
+                $invoiceNo = $purchase->formatted_invoice ?? $purchase->invoice_no ?? ('#' . $purchase->id);
+                $this->reverseAndDeletePurchase($purchase, 'PURCHASE_VOID', 'Void purchase (reverse)');
+            });
 
-            if (!$isLinkedToGatepass) {
+            $msg = "Purchase invoice {$invoiceNo} has been voided and all stock, ledger, and payment entries have been reversed.";
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json(['success' => true, 'message' => $msg]);
+            }
+            return redirect()->back()->with('success', $msg);
+        } catch (\RuntimeException $e) {
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return redirect()->back()->with('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json(['success' => false, 'message' => 'Failed to void invoice: ' . $e->getMessage()], 500);
+            }
+            return redirect()->back()->with('error', 'Failed to void invoice: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Reverse all side-effects of a Purchase Invoice and remove the invoice record.
+     */
+    private function reverseAndDeletePurchase(Purchase $purchase, string $refType = 'PURCHASE_VOID', string $note = 'Void purchase (reverse)'): void
+    {
+        if (\App\Models\PurchaseReturn::where('purchase_id', $purchase->id)->exists()) {
+            throw new \RuntimeException('Cannot void this purchase invoice because a Purchase Return already exists against it.');
+        }
+
+        $branchId    = (int)($purchase->branch_id ?? 1);
+        $warehouseId = (int)($purchase->warehouse_id);
+
+        // 1. Gatepass check: unlink if linked, otherwise reverse stock only if stock was added
+        $isLinkedToGatepass = \App\Models\InwardGatepass::where('purchase_id', $purchase->id)->exists();
+
+        if ($isLinkedToGatepass) {
+            \App\Models\InwardGatepass::where('purchase_id', $purchase->id)->update([
+                'purchase_id' => null,
+                'status'      => 'pending',
+                'updated_at'  => now(),
+            ]);
+        } else {
+            $hasPurchaseMovement = DB::table('stock_movements')
+                ->where('ref_type', 'PURCHASE')
+                ->where('ref_id', $purchase->id)
+                ->exists();
+
+            $stockAddedOnPurchase = $hasPurchaseMovement || ($purchase->purchase_type === 'local');
+
+            if ($stockAddedOnPurchase) {
                 $movs = [];
                 $now = now();
 
                 foreach ($purchase->items as $it) {
                     $pid = (int)$it->product_id;
-                    $qty = (float)$it->qty;
                     $itemWarehouse = $it->warehouse_id ?: $warehouseId;
 
                     $itIpp = (float)($it->item_per_piece ?? 0);
@@ -1843,7 +1935,6 @@ class PurchaseController extends Controller
                         $itProd = Product::find($pid);
                         $itIpp = (float)($itProd?->piece_per_pack ?? 1);
                     }
-                    $itMult = $itIpp > 1 ? $itIpp : 1;
                     $itStockDelta = \App\Models\Product::parseCartonQtyToPieces($it->qty, $itIpp);
 
                     $movs[] = [
@@ -1852,14 +1943,13 @@ class PurchaseController extends Controller
                         'branch_id'  => $branchId,
                         'type'       => 'out',
                         'qty'        => $itStockDelta,
-                        'ref_type'   => 'PURCHASE_DELETE',
+                        'ref_type'   => $refType,
                         'ref_id'     => $purchase->id,
-                        'note'       => 'Delete purchase (reverse)',
+                        'note'       => $note,
                         'created_at' => $now,
-                        'updated_at' => now(),
+                        'updated_at' => $now,
                     ];
 
-                    // stocks rollback
                     $this->upsertStocks($pid, -$itStockDelta, $branchId, (int)$itemWarehouse, $it->variant_id);
                 }
 
@@ -1867,54 +1957,140 @@ class PurchaseController extends Controller
                     DB::table('stock_movements')->insert($movs);
                 }
             }
+        }
 
-            // Clean linked Payment Vouchers and Account Ledger entries for this purchase
-            $invoiceNo = (string)$purchase->invoice_no;
-            $candidateVouchers = \App\Models\PaymentVoucher::where(function ($q) use ($invoiceNo) {
-                $q->where('remarks', 'Payment for Purchase Invoice: ' . $invoiceNo)
-                  ->orWhere('remarks', 'like', 'Payment for Purchase Invoice: ' . $invoiceNo . ' (%')
-                  ->orWhere('reference_no', $invoiceNo)
-                  ->orWhere('reference_no', 'like', '%"' . $invoiceNo . '"%');
-            })->get();
-
-            $linkedVouchers = $candidateVouchers->filter(function ($v) use ($invoiceNo) {
-                $refs = \App\Services\VoucherService::safeDecodeArray($v->reference_no);
-                if (in_array($invoiceNo, array_map('strval', $refs), true)) {
-                    return true;
+        // 2. Reverse Purchase Order quantities & status if linked
+        if (!empty($purchase->purchase_order_id)) {
+            $po = \App\Models\PurchaseOrder::find($purchase->purchase_order_id);
+            if ($po) {
+                foreach ($purchase->items as $it) {
+                    $poItem = \App\Models\PurchaseOrderItem::where('purchase_order_id', $po->id)
+                        ->where('product_id', $it->product_id)
+                        ->first();
+                    if ($poItem) {
+                        $newReceived = max(0, (float)$poItem->received_qty - (float)$it->qty);
+                        $newRemaining = max(0, (float)$poItem->ordered_qty - $newReceived);
+                        $poItem->update([
+                            'received_qty'  => $newReceived,
+                            'remaining_qty' => $newRemaining,
+                            'status'        => $newReceived >= (float)$poItem->ordered_qty
+                                ? 'completed'
+                                : ($newReceived > 0 ? 'partial' : 'pending'),
+                        ]);
+                    }
                 }
-                return str_starts_with((string)$v->remarks, 'Payment for Purchase Invoice: ' . $invoiceNo);
-            });
+                $allItems = \App\Models\PurchaseOrderItem::where('purchase_order_id', $po->id)->get();
+                $allCompleted = $allItems->count() > 0 && $allItems->every(fn($i) => (float)$i->remaining_qty <= 0);
+                $anyReceived  = $allItems->some(fn($i) => (float)$i->received_qty > 0);
+                $po->update([
+                    'status' => $allCompleted ? 'completed' : ($anyReceived ? 'partial' : 'pending'),
+                ]);
+            }
+        }
 
-            $affectedAleAccountIds = [];
-            foreach ($linkedVouchers as $lv) {
-                $aleQ = \App\Models\AccountLedgerEntry::where('voucher_type', 'payment')
-                    ->where('voucher_no', $lv->pvid);
-                $affectedAleAccountIds = array_merge($affectedAleAccountIds, (clone $aleQ)->pluck('account_id')->toArray());
-                $aleQ->delete();
-                $lv->delete();
-            }
-            foreach (array_unique(array_filter(array_map('intval', $affectedAleAccountIds))) as $accId) {
-                \App\Models\AccountLedgerEntry::recalculateRunningBalance($accId);
-            }
+        // 3. Clean linked Payment Vouchers and Account Ledger entries for this purchase
+        $invoiceNo = (string)$purchase->invoice_no;
+        $candidateVouchers = \App\Models\PaymentVoucher::where(function ($q) use ($invoiceNo) {
+            $q->where('remarks', 'Payment for Purchase Invoice: ' . $invoiceNo)
+              ->orWhere('remarks', 'like', 'Payment for Purchase Invoice: ' . $invoiceNo . ' (%')
+              ->orWhere('reference_no', $invoiceNo)
+              ->orWhere('reference_no', 'like', '%"' . $invoiceNo . '"%');
+        })->get();
 
-            // Sync Vendor Ledger: delete entries and recalculate
-            $ledgerEntries = \App\Models\VendorLedger::where('reference_id', $purchase->id)->get();
-            $affectedVendorIds = [];
-            foreach ($ledgerEntries as $le) {
-                $affectedVendorIds[] = $le->vendor_id;
-                $le->delete();
+        $linkedVouchers = $candidateVouchers->filter(function ($v) use ($invoiceNo) {
+            $refs = \App\Services\VoucherService::safeDecodeArray($v->reference_no);
+            if (in_array($invoiceNo, array_map('strval', $refs), true)) {
+                return true;
             }
-            
-            // Recalculate balances for all affected vendors
-            foreach (array_unique($affectedVendorIds) as $vId) {
-                $this->recalculateLedgerBalances($vId);
-            }
-
-            $purchase->items()->delete();
-            $purchase->delete();
+            return str_starts_with((string)$v->remarks, 'Payment for Purchase Invoice: ' . $invoiceNo);
         });
 
-        return redirect()->back()->with('success', 'Purchase deleted successfully.');
+        $affectedAleAccountIds = [];
+        foreach ($linkedVouchers as $lv) {
+            $aleQ = \App\Models\AccountLedgerEntry::where('voucher_type', 'payment')
+                ->where(function ($q) use ($lv) {
+                    $q->where('voucher_no', $lv->pvid)
+                      ->orWhere('voucher_id', $lv->id);
+                });
+            $affectedAleAccountIds = array_merge($affectedAleAccountIds, (clone $aleQ)->pluck('account_id')->toArray());
+            $aleQ->delete();
+            $lv->delete();
+        }
+        foreach (array_unique(array_filter(array_map('intval', $affectedAleAccountIds))) as $accId) {
+            \App\Models\AccountLedgerEntry::recalculateRunningBalance($accId);
+        }
+
+        // 4. Sync Vendor Ledger: delete only entries created by this purchase and recalculate
+        $ledgerEntries = \App\Models\VendorLedger::where('reference_id', $purchase->id)
+            ->whereIn('transaction_type', ['purchase', 'payment'])
+            ->get();
+        $affectedVendorIds = [];
+        foreach ($ledgerEntries as $le) {
+            $affectedVendorIds[] = $le->vendor_id;
+            $le->delete();
+        }
+        foreach (array_unique($affectedVendorIds) as $vId) {
+            $this->recalculateLedgerBalances($vId);
+        }
+
+        // 5. Soft-delete Purchase; keep items intact when voided so Voided Invoices can be viewed for reference
+        if ($refType !== 'PURCHASE_VOID') {
+            $purchase->items()->delete();
+        }
+        $purchase->delete();
+    }
+
+    /**
+     * List all Voided (soft-deleted) Purchase Invoices for reference.
+     */
+    public function voidedIndex()
+    {
+        $isSuperAdmin = Auth::check() && Auth::user()->hasRole('super admin');
+        $query = Purchase::onlyTrashed()
+            ->with(['branch', 'vendor', 'warehouse', 'customer'])
+            ->orderByDesc('deleted_at');
+
+        if (!$isSuperAdmin) {
+            $allowedBranchIds = $this->allowedBranches('purchase.view');
+            $query->whereIn('branch_id', $allowedBranchIds);
+        }
+
+        $voidedPurchases = $query->get();
+        $showBranchColumn = $isSuperAdmin || (count($this->allowedBranches('purchase.view')) > 1);
+
+        return view('admin_panel.purchase.voided', compact('voidedPurchases', 'showBranchColumn'));
+    }
+
+    /**
+     * Show a single Voided Purchase Invoice for reference only.
+     */
+    public function voidedShow($id)
+    {
+        $purchase = Purchase::onlyTrashed()
+            ->with(['items.product.unit', 'items.product.brand', 'branch', 'vendor', 'warehouse', 'customer'])
+            ->findOrFail($id);
+
+        $fallbackMovements = collect();
+        if ($purchase->items->isEmpty()) {
+            $movs = DB::table('stock_movements')
+                ->leftJoin('products', 'products.id', '=', 'stock_movements.product_id')
+                ->where('stock_movements.ref_id', $purchase->id)
+                ->whereIn('stock_movements.ref_type', ['PURCHASE_VOID', 'PURCHASE_DELETE'])
+                ->select('products.item_name', 'products.model', 'stock_movements.qty')
+                ->get();
+
+            if ($movs->isEmpty()) {
+                $movs = DB::table('stock_movements')
+                    ->leftJoin('products', 'products.id', '=', 'stock_movements.product_id')
+                    ->where('stock_movements.ref_id', $purchase->id)
+                    ->where('stock_movements.ref_type', 'PURCHASE')
+                    ->select('products.item_name', 'products.model', 'stock_movements.qty')
+                    ->get();
+            }
+            $fallbackMovements = $movs;
+        }
+
+        return view('admin_panel.purchase.voided_show', compact('purchase', 'fallbackMovements'));
     }
 
 
@@ -1964,6 +2140,15 @@ class PurchaseController extends Controller
         return view('admin_panel.purchase.Invoice', compact('purchase', 'Vendor', 'Warehouse', 'paymentVouchers', 'paymentHistory', 'bankAccounts'));
     }
 
+    /**
+     * Render 80mm Thermal POS print view for a Purchase Invoice.
+     */
+    public function thermalInvoice($id)
+    {
+        $purchase = Purchase::with(['items.product.unit', 'branch', 'vendor', 'warehouse'])->findOrFail($id);
+        return view('admin_panel.purchase.thermal_invoice', compact('purchase'));
+    }
+
 
 
 
@@ -1974,7 +2159,7 @@ class PurchaseController extends Controller
 
     public function showReturnForm($id)
     {
-        $purchase = Purchase::with(['vendor', 'warehouse', 'items.product'])->findOrFail($id);
+        $purchase = Purchase::with(['vendor', 'warehouse', 'branch.warehouses', 'items.product'])->findOrFail($id);
         $Vendor = \App\Models\Vendor::where('branch_id', $purchase->branch_id)->get();
         if (Auth::check() && Auth::user()->hasRole('super admin')) {
             $Warehouse = \App\Models\Warehouse::all();
@@ -1983,6 +2168,26 @@ class PurchaseController extends Controller
             $Warehouse = \App\Models\Warehouse::whereHas('branches', function ($q) use ($allowedBranchIds) {
                 $q->whereIn('branches.id', $allowedBranchIds);
             })->get();
+        }
+
+        $branchWarehouses = $purchase->branch
+            ? $purchase->branch->warehouses->sortBy('warehouse_name')->values()
+            : collect();
+
+        $branchId = (int)($purchase->branch_id ?? 1);
+        $productIds = $purchase->items->pluck('product_id')->unique()->filter()->values();
+        $locationStockMap = [];
+        foreach ($productIds as $pid) {
+            $pid = (int)$pid;
+            $shopSnap = \App\Services\StockGuardService::inspectLocationStock($pid, $branchId, null, null, false);
+            $locationStockMap[$pid] = [
+                'shop' => round((float)($shopSnap['available_loc'] ?? 0), 4),
+                'warehouses' => [],
+            ];
+            foreach ($branchWarehouses as $wh) {
+                $whSnap = \App\Services\StockGuardService::inspectLocationStock($pid, $branchId, (int)$wh->id, null, false);
+                $locationStockMap[$pid]['warehouses'][(string)$wh->id] = round((float)($whSnap['available_loc'] ?? 0), 4);
+            }
         }
 
         // Fetch already returned quantities for this purchase's products
@@ -1994,33 +2199,59 @@ class PurchaseController extends Controller
         ->pluck('total_returned', 'product_id')
         ->toArray();
 
-        return view('admin_panel.purchase.purchase_return.create', compact('purchase', 'Vendor', 'Warehouse', 'alreadyReturned'));
+        return view('admin_panel.purchase.purchase_return.create', compact('purchase', 'Vendor', 'Warehouse', 'branchWarehouses', 'locationStockMap', 'alreadyReturned'));
     }
 
     // store return
     public function storeReturn(Request $request)
     {
         $validated = $request->validate([
-            'vendor_id'        => 'required|exists:vendors,id',
-            'purchase_id'      => 'required|exists:purchases,id',
-            'warehouse_id'     => 'required|exists:warehouses,id',
-            'return_date'      => 'required|date',
-            'return_reason'    => 'nullable|string|max:255',
-            'remarks'          => 'nullable|string',
-            'product_id'       => 'required|array',
-            'product_id.*'     => 'required|exists:products,id',
-            'qty'              => 'required|array',
-            'qty.*'            => 'required|numeric|min:0',
-            'price'            => 'required|array',
-            'price.*'          => 'required|numeric|min:0',
-            'unit'             => 'required|array',
-            'unit.*'           => 'required|string',
-            'item_disc'        => 'nullable|array',
-            'item_disc.*'      => 'nullable|numeric|min:0',
-            'discount'         => 'nullable|numeric|min:0',
+            'vendor_id'            => 'required|exists:vendors,id',
+            'purchase_id'          => 'required|exists:purchases,id',
+            'return_location_type' => 'nullable|in:shop,warehouse',
+            'warehouse_id'         => 'nullable|exists:warehouses,id',
+            'return_date'          => 'required|date',
+            'return_reason'        => 'nullable|string|max:255',
+            'transport'            => 'nullable|string|max:255',
+            'vehicle_no'           => 'nullable|string|max:255',
+            'driver_name'          => 'nullable|string|max:255',
+            'delivery_person'      => 'nullable|string|max:255',
+            'remarks'              => 'nullable|string',
+            'product_id'           => 'required|array',
+            'product_id.*'         => 'required|exists:products,id',
+            'qty'                  => 'required|array',
+            'qty.*'                => 'required|numeric|min:0',
+            'price'                => 'required|array',
+            'price.*'              => 'required|numeric|min:0',
+            'unit'                 => 'required|array',
+            'unit.*'               => 'required|string',
+            'item_disc'            => 'nullable|array',
+            'item_disc.*'          => 'nullable|numeric|min:0',
+            'discount'             => 'nullable|numeric|min:0',
         ]);
 
-        $purchase = Purchase::with('items')->findOrFail($validated['purchase_id']);
+        $purchase = Purchase::with(['items', 'branch.warehouses'])->findOrFail($validated['purchase_id']);
+
+        $locationType = $validated['return_location_type']
+            ?? (!empty($validated['warehouse_id']) ? 'warehouse' : 'shop');
+
+        $selectedWarehouseId = null;
+        if ($locationType === 'warehouse') {
+            if (empty($validated['warehouse_id'])) {
+                return redirect()->back()
+                    ->withErrors(['warehouse_id' => 'Please select a warehouse for the purchase return.'])
+                    ->withInput();
+            }
+            $selectedWarehouseId = (int)$validated['warehouse_id'];
+            if ($purchase->branch_id && $purchase->branch) {
+                $branchWarehouseIds = $purchase->branch->warehouses->pluck('id')->map(fn($id) => (int)$id)->toArray();
+                if (!in_array($selectedWarehouseId, $branchWarehouseIds, true)) {
+                    return redirect()->back()
+                        ->withErrors(['warehouse_id' => 'Selected warehouse does not belong to the purchase invoice branch.'])
+                        ->withInput();
+                }
+            }
+        }
 
         // Check if there are any products to return
         $hasReturn = false;
@@ -2063,50 +2294,36 @@ class PurchaseController extends Controller
         }
 
         try {
-            \DB::transaction(function () use ($validated, $purchase, $alreadyReturned, $purchasedQty) {
+            \DB::transaction(function () use ($validated, $purchase, $alreadyReturned, $purchasedQty, $selectedWarehouseId) {
                 // Generate Return Invoice #
                 $lastReturn = \App\Models\PurchaseReturn::latest()->first();
                 $nextInvoice = 'RTN-' . str_pad(($lastReturn ? $lastReturn->id : 0) + 1, 5, '0', STR_PAD_LEFT);
 
                 // Create main return record
                 $return = \App\Models\PurchaseReturn::create([
-                    'vendor_id'     => $validated['vendor_id'],
-                    'purchase_id'   => $purchase->id,
-                    'warehouse_id'  => $validated['warehouse_id'],
-                    'return_invoice' => $nextInvoice,
-                    'return_date'   => $validated['return_date'],
-                    'return_reason' => $validated['return_reason'] ?? null,
-                    'bill_amount'   => 0, // calculated below
-                    'item_discount' => 0,
-                    'extra_discount' => $validated['discount'] ?? 0,
-                    'net_amount'    => 0,
-                    'paid'          => 0,
-                    'balance'       => 0,
-                    'remarks'       => $validated['remarks'] ?? null,
+                    'vendor_id'       => $validated['vendor_id'],
+                    'purchase_id'     => $purchase->id,
+                    'warehouse_id'    => $selectedWarehouseId,
+                    'return_invoice'  => $nextInvoice,
+                    'return_date'     => $validated['return_date'],
+                    'return_reason'   => $validated['return_reason'] ?? null,
+                    'transport'       => $validated['transport'] ?? null,
+                    'vehicle_no'      => $validated['vehicle_no'] ?? null,
+                    'driver_name'     => $validated['driver_name'] ?? null,
+                    'delivery_person' => $validated['delivery_person'] ?? null,
+                    'bill_amount'     => 0, // calculated below
+                    'item_discount'   => 0,
+                    'extra_discount'  => $validated['discount'] ?? 0,
+                    'net_amount'      => 0,
+                    'paid'            => 0,
+                    'balance'         => 0,
+                    'remarks'         => $validated['remarks'] ?? null,
                 ]);
 
                 $subtotal = 0; // Gross subtotal before item discount
                 $totalItemDiscount = 0;
                 $branchId = (int)($purchase->branch_id ?? 1);
-                $warehouseId = (int)$validated['warehouse_id'];
-
-                // Validate aggregate physical stock before deducting
-                $stockCheckLines = [];
-                foreach ($validated['product_id'] as $index => $productId) {
-                    $qty = (float)$validated['qty'][$index];
-                    if ($qty <= 0) continue;
-                    $retProd = Product::find($productId);
-                    $retIpp = (float)($retProd?->piece_per_pack ?? 1);
-                    $retStockDelta = \App\Models\Product::parseCartonQtyToPieces($qty, $retIpp);
-                    $stockCheckLines[] = [
-                        'product_id'   => (int)$productId,
-                        'branch_id'    => $branchId,
-                        'warehouse_id' => $warehouseId,
-                        'qty_pieces'   => $retStockDelta,
-                        'product_name' => $retProd?->item_name,
-                    ];
-                }
-                \App\Services\StockGuardService::validateAvailabilityBatch($stockCheckLines);
+                $warehouseId = $selectedWarehouseId;
 
                 foreach ($validated['product_id'] as $index => $productId) {
                     $qty   = (float)$validated['qty'][$index];
@@ -2132,13 +2349,12 @@ class PurchaseController extends Controller
                     $retIpp = (float)($retProd?->piece_per_pack ?? 1);
                     $retStockDelta = \App\Models\Product::parseCartonQtyToPieces($qty, $retIpp);
 
-                    // Enforce non-negative warehouse/branch stock before deducting
-                    \App\Services\StockGuardService::validateAndDeduct(
+                    // Deduct warehouse/shop and branch stock (allows negative stock on purchase return)
+                    $this->deductPurchaseReturnStock(
                         productId: (int)$productId,
                         branchId: $branchId,
                         warehouseId: $warehouseId,
-                        qtyPieces: (float)$retStockDelta,
-                        productName: $retProd?->item_name
+                        qtyPieces: (float)$retStockDelta
                     );
 
                     // Add Stock Movement
@@ -2186,10 +2402,449 @@ class PurchaseController extends Controller
         return redirect()->route('purchase.return.index')->with('success', 'Purchase return successfully created.');
     }
 
+    /**
+     * Deduct stock for a purchase return at the selected Shop (warehouseId = null)
+     * or Warehouse, allowing negative balances when stock is not yet recorded there.
+     */
+    private function deductPurchaseReturnStock(int $productId, int $branchId, ?int $warehouseId, float $qtyPieces): void
+    {
+        $req = round($qtyPieces, 4);
+        if ($req <= 0) {
+            return;
+        }
+
+        $whId = \App\Services\StockGuardService::normalizeWarehouseId($warehouseId);
+
+        $wsQuery = WarehouseStock::lockForUpdate()
+            ->where('product_id', $productId)
+            ->where('branch_id', $branchId)
+            ->whereNull('variant_id');
+
+        if ($whId !== null) {
+            $wsQuery->where('warehouse_id', $whId);
+        } else {
+            $wsQuery->where(function ($q) {
+                $q->whereNull('warehouse_id')->orWhere('warehouse_id', 0);
+            });
+        }
+
+        $ws = $wsQuery->first();
+        if ($ws) {
+            $ws->quantity = round((float) $ws->quantity - $req, 4);
+            $ws->save();
+        } else {
+            WarehouseStock::create([
+                'product_id'   => $productId,
+                'variant_id'   => null,
+                'branch_id'    => $branchId,
+                'warehouse_id' => $whId,
+                'quantity'     => round(0.0 - $req, 4),
+                'remarks'      => 'Created via Purchase Return',
+            ]);
+        }
+
+        $mainStock = Stock::lockForUpdate()
+            ->where('product_id', $productId)
+            ->where('branch_id', $branchId)
+            ->whereNull('variant_id')
+            ->first();
+
+        if ($mainStock) {
+            $mainStock->qty = round((float) $mainStock->qty - $req, 4);
+            $mainStock->save();
+        } else {
+            $branchTotal = round((float) WarehouseStock::where('product_id', $productId)
+                ->where('branch_id', $branchId)
+                ->whereNull('variant_id')
+                ->sum('quantity'), 4);
+
+            Stock::create([
+                'product_id'   => $productId,
+                'variant_id'   => null,
+                'branch_id'    => $branchId,
+                'qty'          => $branchTotal,
+                'reserved_qty' => 0,
+            ]);
+        }
+    }
+
     public function purchaseReturnIndex()
     {
         $returns = \App\Models\PurchaseReturn::with(['vendor', 'warehouse'])->latest()->get();
         return view('admin_panel.purchase.purchase_return.index', compact('returns'));
+    }
+
+    /**
+     * Direct Purchase Return form (without invoice reference), mirroring Direct Sale Return.
+     */
+    public function createDirectReturn()
+    {
+        $isSuper = Auth::check() && Auth::user()->hasRole('super admin');
+        $branches = Branch::with('warehouses')->get();
+
+        if (Auth::check() && !$isSuper) {
+            $defaultBranchId = Auth::user()->branch_id ?? optional($branches->first())->id ?? 1;
+        } else {
+            $defaultBranchId = optional($branches->first())->id ?? 1;
+        }
+
+        $branchWarehouseMap = [];
+        foreach ($branches as $b) {
+            $branchWarehouseMap[$b->id] = $b->warehouses->map(function ($w) {
+                return [
+                    'id'             => $w->id,
+                    'name'           => $w->warehouse_name ?? $w->name,
+                    'warehouse_name' => $w->warehouse_name ?? $w->name,
+                ];
+            })->values()->toArray();
+        }
+
+        $vendors = Vendor::when(!$isSuper && $defaultBranchId, function ($q) use ($defaultBranchId) {
+            $q->where('branch_id', $defaultBranchId);
+        })->orderBy('name')->get();
+
+        $vendorIds = $vendors->pluck('id')->filter()->toArray();
+        $latestBalances = [];
+        if (!empty($vendorIds)) {
+            $latestBalances = VendorLedger::whereIn('id', function ($sub) use ($vendorIds) {
+                $sub->selectRaw('MAX(id)')
+                    ->from('vendor_ledgers')
+                    ->whereIn('vendor_id', $vendorIds)
+                    ->whereNull('deleted_at')
+                    ->groupBy('vendor_id');
+            })->pluck('closing_balance', 'vendor_id');
+        }
+        $vendors->each(function ($v) use ($latestBalances) {
+            $v->closing_balance = isset($latestBalances[$v->id])
+                ? (float)$latestBalances[$v->id]
+                : (float)($v->opening_balance ?? 0);
+        });
+
+        $accounts = \App\Models\Account::where(function ($q) {
+            $q->whereIn('status', [1, '1', 'active'])->orWhereNull('status');
+        })->whereIn('head_id', [1, 2, 6])
+          ->when(!$isSuper && $defaultBranchId, function ($q) use ($defaultBranchId) {
+              $q->where(function ($sub) use ($defaultBranchId) {
+                  $sub->where('branch_id', $defaultBranchId)->orWhereNull('branch_id');
+              });
+          })
+          ->orderBy('title')
+          ->get();
+
+        $accountIds = $accounts->pluck('id')->filter()->toArray();
+        $latestAccountBalances = [];
+        if (!empty($accountIds)) {
+            $latestAccountBalances = \App\Models\AccountLedgerEntry::whereIn('id', function ($sub) use ($accountIds) {
+                $sub->selectRaw('MAX(id)')
+                    ->from('account_ledger_entries')
+                    ->whereIn('account_id', $accountIds)
+                    ->groupBy('account_id');
+            })->pluck('running_balance', 'account_id');
+        }
+        $accounts->each(function ($acc) use ($latestAccountBalances) {
+            $acc->current_balance = isset($latestAccountBalances[$acc->id])
+                ? (float)$latestAccountBalances[$acc->id]
+                : (float)($acc->opening_balance ?? 0);
+        });
+
+        $nextReturnNumber = 'PRET-' . date('YmdHis');
+        $canManagePrices = Auth::check() && Auth::user()->hasRole(['super admin', 'admin']);
+
+        return view('admin_panel.purchase.purchase_return.direct_return', compact(
+            'branches',
+            'defaultBranchId',
+            'branchWarehouseMap',
+            'vendors',
+            'accounts',
+            'nextReturnNumber',
+            'canManagePrices'
+        ));
+    }
+
+    /**
+     * Store Direct Purchase Return (without purchase invoice reference).
+     * Enforces non-negative stock via StockGuardService and updates VendorLedger + Cash/Bank accounts.
+     */
+    public function storeDirectReturn(Request $request)
+    {
+        $validated = $request->validate([
+            'vendor_id'   => 'required|exists:vendors,id',
+            'return_date' => 'required|date',
+            'product_id'  => 'required|array',
+            'qty'         => 'required|array',
+            'price'       => 'required|array',
+        ]);
+
+        try {
+            $saleReturnId = null;
+
+            DB::transaction(function () use ($request, $validated, &$saleReturnId) {
+                $branchId = (int)($request->input('branch_id', Auth::user()->branch_id ?? 1));
+                $globalWhRaw = $request->input('warehouse_id');
+                $globalWhId = null;
+                if ($globalWhRaw && str_starts_with((string)$globalWhRaw, 'warehouse_')) {
+                    $globalWhId = (int)str_replace('warehouse_', '', (string)$globalWhRaw);
+                } elseif ($globalWhRaw && is_numeric($globalWhRaw) && (int)$globalWhRaw > 0) {
+                    $globalWhId = (int)$globalWhRaw;
+                }
+
+                $parsedDate = \Carbon\Carbon::parse($validated['return_date']);
+                $returnTimestamp = $parsedDate->isToday() ? now() : $parsedDate->setTime(12, 0, 0);
+
+                $productIds    = $request->input('product_id', []);
+                $variantIds    = $request->input('variant_id', []);
+                $units         = $request->input('unit', []);
+                $prices        = $request->input('price', []);
+                $discounts     = $request->input('item_disc', []);
+                $quantities    = $request->input('qty', []);
+                $rowWarehouses = $request->input('row_warehouse', []);
+
+                $resolvedItems = [];
+                $stockCheckLines = [];
+                $subtotal = 0.0;
+                $totalItemDiscount = 0.0;
+
+                foreach ($productIds as $i => $rawPId) {
+                    $qty = max(0.0, (float)($quantities[$i] ?? 0));
+                    if (!$rawPId || $qty <= 0) {
+                        continue;
+                    }
+
+                    $pId = (int)$rawPId;
+                    $vId = !empty($variantIds[$i]) ? (int)$variantIds[$i] : null;
+                    if (is_string($rawPId) && str_contains($rawPId, '_var_')) {
+                        [$pPart, $vPart] = explode('_var_', $rawPId);
+                        $pId = (int)$pPart;
+                        if (!$vId && !empty($vPart)) {
+                            $vId = (int)$vPart;
+                        }
+                    }
+                    if (!$pId) {
+                        continue;
+                    }
+
+                    $rowWh = $rowWarehouses[$i] ?? null;
+                    $targetWhId = null;
+                    if ($rowWh && str_starts_with((string)$rowWh, 'warehouse_')) {
+                        $targetWhId = (int)str_replace('warehouse_', '', (string)$rowWh);
+                    } elseif ($rowWh && str_starts_with((string)$rowWh, 'branch_')) {
+                        $targetWhId = null;
+                    } elseif ($rowWh && is_numeric($rowWh) && (int)$rowWh > 0) {
+                        $targetWhId = (int)$rowWh;
+                    } else {
+                        $targetWhId = $globalWhId;
+                    }
+
+                    $prod = Product::find($pId);
+                    if (!$prod) {
+                        continue;
+                    }
+
+                    $unitStr = (string)($units[$i] ?? 'pcs');
+                    $isPiece = strtolower(trim($unitStr)) === 'pcs' || strtolower(trim($unitStr)) === 'piece';
+                    $ppp = (float)($prod->piece_per_pack ?? 1);
+                    $multiplier = (!$isPiece && $ppp > 1) ? $ppp : 1.0;
+                    $retPieces = $qty * $multiplier;
+
+                    $unitPrice = $this->resolvePurchasePrice($pId, $vId, max(0.0, (float)($prices[$i] ?? 0)));
+                    $disc      = max(0.0, (float)($discounts[$i] ?? 0));
+                    $lineTotal = max(0.0, ($unitPrice * $qty) - $disc);
+
+                    $resolvedItems[] = [
+                        'product_id'   => $pId,
+                        'variant_id'   => $vId,
+                        'product_name' => $prod->item_name,
+                        'warehouse_id' => $targetWhId,
+                        'qty'          => $qty,
+                        'qty_pieces'   => $retPieces,
+                        'price'        => $unitPrice,
+                        'disc'         => $disc,
+                        'unit'         => $unitStr,
+                        'line_total'   => $lineTotal,
+                    ];
+
+                    $stockCheckLines[] = [
+                        'product_id'   => $pId,
+                        'branch_id'    => $branchId,
+                        'warehouse_id' => $targetWhId,
+                        'variant_id'   => $vId,
+                        'qty_pieces'   => $retPieces,
+                        'product_name' => $prod->item_name,
+                    ];
+
+                    $subtotal += ($unitPrice * $qty);
+                    $totalItemDiscount += $disc;
+                }
+
+                if (empty($resolvedItems)) {
+                    throw new \RuntimeException('Please add at least one product with quantity > 0 to return.');
+                }
+
+                // Validate aggregate physical stock BEFORE deducting anything
+                \App\Services\StockGuardService::validateAvailabilityBatch($stockCheckLines);
+
+                $extraDiscount = max(0.0, (float)($request->input('total_extra_discount', 0)));
+                $netAmount = max(0.0, ($subtotal - $totalItemDiscount) - $extraDiscount);
+
+                $returnInvoice = trim((string)$request->input('reference', ''));
+                if ($returnInvoice === '' || \App\Models\PurchaseReturn::where('return_invoice', $returnInvoice)->exists()) {
+                    $lastReturn = \App\Models\PurchaseReturn::latest('id')->first();
+                    $returnInvoice = 'PRET-' . str_pad(($lastReturn ? $lastReturn->id : 0) + 1, 5, '0', STR_PAD_LEFT);
+                }
+
+                $refundType = $request->input('refund_type', 'credit');
+                $totalRefundPaid = 0.0;
+                $refundAccountIds = $request->input('refund_account_id', []);
+                $refundAmounts    = $request->input('refund_amount', []);
+
+                if ($refundType === 'cash' && is_array($refundAccountIds)) {
+                    foreach ($refundAccountIds as $idx => $accId) {
+                        $amt = (float)($refundAmounts[$idx] ?? 0);
+                        if ($accId && $amt > 0) {
+                            $totalRefundPaid += $amt;
+                        }
+                    }
+                }
+
+                $return = \App\Models\PurchaseReturn::create([
+                    'vendor_id'      => (int)$validated['vendor_id'],
+                    'purchase_id'    => null,
+                    'warehouse_id'   => $globalWhId,
+                    'return_invoice' => $returnInvoice,
+                    'return_date'    => $parsedDate->toDateString(),
+                    'return_reason'  => $request->input('return_note'),
+                    'bill_amount'    => $subtotal,
+                    'item_discount'  => $totalItemDiscount,
+                    'extra_discount' => $extraDiscount,
+                    'net_amount'     => $netAmount,
+                    'paid'           => $totalRefundPaid,
+                    'balance'        => max(0.0, $netAmount - $totalRefundPaid),
+                    'remarks'        => $request->input('return_note') ?: 'Direct Purchase Return',
+                ]);
+                $saleReturnId = $return->id;
+
+                foreach ($resolvedItems as $it) {
+                    \App\Models\PurchaseReturnItem::create([
+                        'purchase_return_id' => $return->id,
+                        'product_id'         => $it['product_id'],
+                        'qty'                => $it['qty'],
+                        'price'              => $it['price'],
+                        'item_discount'      => $it['disc'],
+                        'unit'               => $it['unit'],
+                        'line_total'         => $it['line_total'],
+                    ]);
+
+                    \App\Services\StockGuardService::validateAndDeduct(
+                        productId: $it['product_id'],
+                        branchId: $branchId,
+                        warehouseId: $it['warehouse_id'],
+                        qtyPieces: $it['qty_pieces'],
+                        variantId: $it['variant_id'],
+                        productName: $it['product_name']
+                    );
+
+                    DB::table('stock_movements')->insert([
+                        'product_id' => $it['product_id'],
+                        'branch_id'  => $branchId,
+                        'type'       => 'out',
+                        'qty'        => $it['qty_pieces'],
+                        'ref_type'   => 'DIRECT_PURCHASE_RETURN',
+                        'ref_id'     => $return->id,
+                        'note'       => "Direct Purchase Return #{$returnInvoice}" . ($it['warehouse_id'] ? " (Warehouse: {$it['warehouse_id']})" : " (Shop Stock)"),
+                        'created_at' => $returnTimestamp,
+                        'updated_at' => $returnTimestamp,
+                    ]);
+                }
+
+                // Vendor Ledger: Credit Note (decreases payable)
+                $vendorId = (int)$validated['vendor_id'];
+                $lastLedger = VendorLedger::where('vendor_id', $vendorId)
+                    ->where('branch_id', $branchId)
+                    ->whereNull('deleted_at')
+                    ->orderBy('id', 'desc')
+                    ->first();
+                $prevBal = $lastLedger ? (float)$lastLedger->closing_balance : (float)(Vendor::find($vendorId)?->opening_balance ?? 0);
+
+                VendorLedger::create([
+                    'vendor_id'        => $vendorId,
+                    'branch_id'        => $branchId,
+                    'admin_or_user_id' => auth()->id() ?? 1,
+                    'transaction_type' => 'credit_note',
+                    'reference_id'     => $return->id,
+                    'transaction_date' => $parsedDate->toDateString(),
+                    'description'      => "Direct Purchase Return #{$returnInvoice}",
+                    'opening_balance'  => $prevBal,
+                    'previous_balance' => $prevBal,
+                    'debit_amount'     => $netAmount,
+                    'credit_amount'    => 0,
+                    'closing_balance'  => $prevBal - $netAmount,
+                    'running_balance'  => $prevBal - $netAmount,
+                    'created_at'       => $returnTimestamp,
+                ]);
+
+                // Cash Refund received back from Vendor (Debit Cash/Bank, Credit VendorLedger offset)
+                if ($refundType === 'cash' && $totalRefundPaid > 0) {
+                    foreach ($refundAccountIds as $idx => $accountId) {
+                        $refAmt = (float)($refundAmounts[$idx] ?? 0);
+                        if (!$accountId || $refAmt <= 0) {
+                            continue;
+                        }
+                        \App\Services\VoucherService::postLedgerEntry(
+                            (int)$accountId,
+                            'receipt',
+                            $returnInvoice,
+                            $return->id,
+                            $parsedDate->toDateString(),
+                            "Direct Purchase Return Cash Refund — {$returnInvoice}",
+                            $refAmt,
+                            0,
+                            auth()->id() ?? 1
+                        );
+                    }
+
+                    $newPrev = $prevBal - $netAmount;
+                    VendorLedger::create([
+                        'vendor_id'        => $vendorId,
+                        'branch_id'        => $branchId,
+                        'admin_or_user_id' => auth()->id() ?? 1,
+                        'transaction_type' => 'Purchase Return Cash Refund',
+                        'reference_id'     => $return->id,
+                        'transaction_date' => $parsedDate->toDateString(),
+                        'description'      => "Direct Purchase Return Cash Refund #{$returnInvoice}",
+                        'opening_balance'  => $newPrev,
+                        'previous_balance' => $newPrev,
+                        'debit_amount'     => 0,
+                        'credit_amount'    => $totalRefundPaid,
+                        'closing_balance'  => $newPrev + $totalRefundPaid,
+                        'running_balance'  => $newPrev + $totalRefundPaid,
+                        'created_at'       => $returnTimestamp,
+                    ]);
+                }
+
+                \App\Services\VoucherService::recalculateVendorLedger($vendorId, $branchId);
+            });
+
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json([
+                    'success'   => true,
+                    'message'   => 'Direct Purchase Return successfully recorded!',
+                    'return_id' => $saleReturnId,
+                    'redirect'  => route('purchase.return.index'),
+                ]);
+            }
+
+            return redirect()->route('purchase.return.index')->with('success', 'Direct Purchase Return successfully recorded!');
+        } catch (\App\Exceptions\InsufficientStockException $e) {
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return redirect()->back()->with('error', $e->getMessage())->withInput();
+        } catch (\Throwable $e) {
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return redirect()->back()->with('error', $e->getMessage())->withInput();
+        }
     }
 
     /**

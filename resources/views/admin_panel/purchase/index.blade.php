@@ -327,6 +327,9 @@
                 <a href="{{ route('add_purchase') }}" class="btn btn-sm text-white font-weight-bold px-3 py-2 shadow-sm" style="background: var(--pur-navy); border-radius: 8px;">
                     <i class="fas fa-plus me-1"></i> Add PO Purchase
                 </a>
+                <a href="{{ route('purchase.voided') }}" class="btn btn-sm btn-outline-danger font-weight-bold px-3 py-2 shadow-sm" style="border-radius: 8px;">
+                    <i class="fas fa-ban me-1"></i> Voided Invoices
+                </a>
                 <button onclick="location.reload()" class="btn btn-sm btn-outline-secondary font-weight-bold px-3 py-2" style="border-radius: 8px;" title="Refresh list">
                     <i class="fas fa-sync-alt"></i>
                 </button>
@@ -436,7 +439,7 @@
                                 </td>
 
                                 {{-- Date --}}
-                                <td class="text-center text-muted font-monospace" style="font-size: 11.5px;">
+                                <td class="text-center text-muted font-monospace" data-sort="{{ \Carbon\Carbon::parse($purchase->purchase_date)->format('Y-m-d') }}-{{ str_pad($purchase->id, 10, '0', STR_PAD_LEFT) }}" style="font-size: 11.5px;">
                                     {{ \Carbon\Carbon::parse($purchase->purchase_date)->format('d M, Y') }}
                                 </td>
 
@@ -537,6 +540,9 @@
                                                 <a class="dropdown-item" href="{{ route('purchase.invoice', $purchase->id) }}">
                                                     <i class="fas fa-print text-warning"></i> View / Print Invoice
                                                 </a>
+                                                <a class="dropdown-item" href="{{ route('purchase.thermal', $purchase->id) }}" target="_blank">
+                                                    <i class="fas fa-receipt text-info"></i> Thermal Print
+                                                </a>
                                             @endcan
 
                                             @if($purchase->due_amount > 0)
@@ -561,6 +567,16 @@
                                                     <i class="fas fa-undo text-danger"></i> Purchase Return
                                                 </a>
                                             @endcan
+
+                                            @if(auth()->user()->can('purchase.delete') || auth()->user()->can('purchase.edit') || auth()->user()->hasRole('super admin'))
+                                                <div class="dropdown-divider"></div>
+                                                <a class="dropdown-item text-danger btn-void-purchase" href="javascript:void(0)"
+                                                   data-id="{{ $purchase->id }}"
+                                                   data-invoice="{{ $purchase->formatted_invoice ?? $purchase->invoice_no }}"
+                                                   data-url="{{ route('purchase.void', $purchase->id) }}">
+                                                    <i class="fas fa-ban text-danger"></i> Void Invoice
+                                                </a>
+                                            @endif
                                         </div>
                                     </div>
                                 </td>
@@ -795,6 +811,59 @@
                     else if (xhr.responseJSON && xhr.responseJSON.message) err = xhr.responseJSON.message;
                     Swal.fire('Error', err, 'error');
                 }
+            });
+        });
+
+        // Void Purchase Invoice with Warning Confirmation Modal
+        $(document).on('click', '.btn-void-purchase', function(e) {
+            e.preventDefault();
+            var btn = $(this);
+            var url = btn.data('url');
+            var invoiceNo = btn.data('invoice') || ('#' + btn.data('id'));
+
+            Swal.fire({
+                icon: 'warning',
+                title: 'Void Purchase Invoice?',
+                html: 'Are you sure you want to void invoice <strong>' + invoiceNo + '</strong>?<br><br>' +
+                      '<span style="color:#b91c1c; font-size:13px;">Warning: This will permanently reverse all stock additions, vendor ledger entries, payment vouchers, and account ledger balances created by this invoice, restoring everything to its original state.</span>',
+                showCancelButton: true,
+                confirmButtonColor: '#dc2626',
+                cancelButtonColor: '#64748b',
+                confirmButtonText: 'OK, Void Invoice',
+                cancelButtonText: 'Cancel',
+                reverseButtons: true
+            }).then(function(result) {
+                if (!result.isConfirmed) return;
+
+                Swal.fire({
+                    title: 'Voiding Invoice...',
+                    text: 'Reversing stock, vouchers, and ledger entries...',
+                    allowOutsideClick: false,
+                    didOpen: function() { Swal.showLoading(); }
+                });
+
+                $.ajax({
+                    url: url,
+                    type: 'POST',
+                    data: { _token: '{{ csrf_token() }}' },
+                    success: function(res) {
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'Invoice Voided!',
+                            text: (res && res.message) ? res.message : 'Purchase invoice has been voided and all entries reversed.',
+                            timer: 1800,
+                            showConfirmButton: false
+                        }).then(function() {
+                            location.reload();
+                        });
+                    },
+                    error: function(xhr) {
+                        var err = 'Failed to void purchase invoice.';
+                        if (xhr.responseJSON && xhr.responseJSON.message) err = xhr.responseJSON.message;
+                        else if (xhr.responseJSON && xhr.responseJSON.error) err = xhr.responseJSON.error;
+                        Swal.fire('Error', err, 'error');
+                    }
+                });
             });
         });
 

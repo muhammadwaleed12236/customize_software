@@ -1372,6 +1372,18 @@ public function searchProductsForSalebypagination(Request $request)
                 }
             }
 
+            \App\Services\ProductRateHistoryService::recordChange(
+                (int)$product->id,
+                (float)$wholesalePrice,
+                null,
+                'product_create',
+                $product->item_code,
+                (int)$branchId,
+                (int)$userId,
+                now(),
+                false
+            );
+
             return $product->id;
         });
 
@@ -1408,6 +1420,18 @@ public function searchProductsForSalebypagination(Request $request)
                 'completion_status' => 'complete', // ← Mark as complete
                 'updated_at'      => now(),
             ]);
+
+            \App\Services\ProductRateHistoryService::recordChange(
+                (int)$product->id,
+                (float)($request->wholesale_price ?? 0),
+                null,
+                'opening_stock',
+                $product->item_code,
+                (int)$product->branch_id,
+                Auth::id(),
+                now(),
+                true
+            );
 
             $opening = (float) ($request->opening_stock ?? 0);
 
@@ -1692,6 +1716,18 @@ public function searchProductsForSalebypagination(Request $request)
             }
 
             Product::where('id', $id)->update($updateData);
+
+            \App\Services\ProductRateHistoryService::recordChange(
+                (int)$id,
+                (float)$wholesalePrice,
+                null,
+                'product_edit',
+                $updateData['item_code'] ?? $product->item_code,
+                (int)$targetBranchId,
+                (int)$userId,
+                now(),
+                true
+            );
 
             // Sync Product Variants if has_variants is true
             if ($hasVariants && $request->has('variants') && is_array($request->variants)) {

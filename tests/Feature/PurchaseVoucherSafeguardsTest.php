@@ -37,6 +37,8 @@ class PurchaseVoucherSafeguardsTest extends TestCase
         foreach ([
             'account_ledger_entries',
             'payment_vouchers',
+            'purchase_return_items',
+            'purchase_returns',
             'vendor_ledgers',
             'vendor_remaining',
             'purchases',
@@ -330,5 +332,73 @@ class PurchaseVoucherSafeguardsTest extends TestCase
         $this->assertSame('active', $restoredPv->status);
         $this->assertSame(1, AccountLedgerEntry::where('voucher_no', $restoredPv->pvid)->count());
         $this->assertEqualsWithDelta(97500.0, AccountLedgerEntry::getClosingBalance($this->cashAcc->id), 0.01);
+    }
+
+    public function test_purchase_return_page_has_row_remove_action_and_supports_single_item_return(): void
+    {
+        $whId = DB::table('warehouses')->insertGetId([
+            'warehouse_name' => 'Main WH',
+            'created_at'     => now(),
+            'updated_at'     => now(),
+        ]);
+        if (DB::getSchemaBuilder()->hasTable('branch_warehouse')) {
+            DB::table('branch_warehouse')->insert([
+                'branch_id'    => $this->branch->id,
+                'warehouse_id' => $whId,
+            ]);
+        }
+
+        $product2 = Product::create([
+            'item_code'       => 'ITEM-TEST-2',
+            'item_name'       => 'USED Fan Silver',
+            'price'           => 3000,
+            'wholesale_price' => 3000,
+            'piece_per_pack'  => 1,
+        ]);
+
+        // Create purchase with 2 items
+        $this->post('/Purchase/stote', [
+            'branch_id'         => $this->branch->id,
+            'warehouse_id'      => $whId,
+            'vendor_id'         => $this->vendor->id,
+            'purchase_type'     => 'local',
+            'purchase_date'     => '2026-12-07',
+            'manual_invoice'    => 'B # 555',
+            'product_id'        => [$this->product->id, $product2->id],
+            'qty'               => [2, 1],
+            'price'             => [2500, 3000],
+            'unit'              => ['PIECES', 'PIECES'],
+            'line_warehouse_id' => [$whId, $whId],
+            'payment_type'      => 'pay_later',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $purchase = Purchase::firstOrFail();
+
+        // Render return form and check Action column + remove button
+        $res = $this->get("/purchase/return/{$purchase->id}");
+        $res->assertOk();
+        $res->assertSee('Action');
+        $res->assertSee('btn-remove-return-row');
+        $res->assertSee('USED Fan Copper');
+        $res->assertSee('USED Fan Silver');
+
+        // Submit return for only Product 1 (simulating removing Product 2 row via close button)
+        $retRes = $this->post('/purchase/return/store', [
+            'vendor_id'    => $this->vendor->id,
+            'purchase_id'  => $purchase->id,
+            'warehouse_id' => $whId,
+            'return_date'  => '2026-12-07',
+            'product_id'   => [$this->product->id],
+            'qty'          => [1],
+            'price'        => [2500],
+            'unit'         => ['PIECES'],
+            'item_disc'    => [0],
+            'discount'     => 0,
+        ]);
+        $retRes->assertRedirect();
+
+        $this->assertSame(1, DB::table('purchase_return_items')->count());
+        $this->assertSame(1, (int)DB::table('purchase_return_items')->where('product_id', $this->product->id)->value('qty'));
+        $this->assertSame(0, DB::table('purchase_return_items')->where('product_id', $product2->id)->count());
     }
 }

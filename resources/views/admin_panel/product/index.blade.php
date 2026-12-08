@@ -53,7 +53,7 @@
     }
 
     .product-card-header .header-left small {
-        font-size: 12px;
+        font-size: 13px;
         color: #94a3b8;
         margin-top: 2px;
         display: block;
@@ -62,7 +62,7 @@
     /* ─── Add Product Button ─── */
     .btn-add-product {
         font-family: 'Inter', sans-serif;
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 600;
         padding: 9px 20px;
         border-radius: 8px;
@@ -86,7 +86,7 @@
     /* ─── Preview Product Button ─── */
     .btn-preview-product {
         font-family: 'Inter', sans-serif;
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 600;
         padding: 9px 18px;
         border-radius: 8px;
@@ -180,7 +180,7 @@
         border: 1.5px solid #e2e8f0 !important;
         border-radius: 6px !important;
         padding: 4px 8px !important;
-        font-size: 13px !important;
+        font-size: 14px !important;
         font-family: 'Inter', sans-serif !important;
     }
     div.dataTables_wrapper div.dataTables_filter {
@@ -200,7 +200,7 @@
         border: 1.5px solid #cbd5e1 !important;
         border-radius: 6px !important;
         padding: 6px 12px !important;
-        font-size: 13px !important;
+        font-size: 14px !important;
         font-family: 'Inter', sans-serif !important;
         height: 38px !important;
         min-width: 220px !important;
@@ -220,7 +220,7 @@
         box-shadow: 0 0 0 3px rgba(30,58,95,0.08) !important;
     }
     div.dataTables_wrapper div.dataTables_info {
-        font-size: 12px !important;
+        font-size: 13px !important;
         color: #94a3b8 !important;
         padding-top: 10px !important;
     }
@@ -240,7 +240,7 @@
     /* ─── Table Core ─── */
     #productTable {
         font-family: 'Inter', sans-serif !important;
-        font-size: 13px !important;
+        font-size: 14px !important;
         width: 100% !important;
         border-collapse: separate !important;
         border-spacing: 0 !important;
@@ -249,7 +249,7 @@
     #productTable thead th {
         background: #f8fafc !important;
         color: #64748b !important;
-        font-size: 11px !important;
+        font-size: 1rem !important;
         font-weight: 700 !important;
         text-transform: uppercase !important;
         letter-spacing: 0.55px !important;
@@ -265,7 +265,7 @@
         vertical-align: middle !important;
         border-bottom: 1px solid #f1f5f9 !important;
         color: #334155 !important;
-        font-size: 13px !important;
+        font-size: 14px !important;
         background: #ffffff !important;
     }
 
@@ -316,7 +316,7 @@
     /* ─── Item Code ─── */
     .item-code-pill {
         font-family: 'JetBrains Mono', 'Courier New', monospace;
-        font-size: 11.5px;
+        font-size: 13px;
         font-weight: 700;
         color: #1e3a5f;
         background: rgba(30,58,95,0.07);
@@ -330,7 +330,7 @@
     /* ─── Badges ─── */
     .badge-branch {
         font-family: 'Inter', sans-serif;
-        font-size: 11.5px;
+        font-size: 13px;
         font-weight: 700;
         padding: 4px 12px;
         border-radius: 20px;
@@ -343,7 +343,7 @@
     }
     .badge-in-stock {
         font-family: 'Inter', sans-serif;
-        font-size: 11px; font-weight: 700;
+        font-size: 12.5px; font-weight: 700;
         padding: 4px 10px; border-radius: 20px;
         background: rgba(13,159,110,0.1);
         color: #0d9f6e;
@@ -351,7 +351,7 @@
     }
     .badge-no-stock {
         font-family: 'Inter', sans-serif;
-        font-size: 11px; font-weight: 700;
+        font-size: 12.5px; font-weight: 700;
         padding: 4px 10px; border-radius: 20px;
         background: rgba(245,158,11,0.1);
         color: #b45309;
@@ -359,7 +359,7 @@
     }
     .badge-primary-role {
         font-family: 'Inter', sans-serif;
-        font-size: 11px; font-weight: 700;
+        font-size: 12.5px; font-weight: 700;
         padding: 4px 10px; border-radius: 20px;
         background: rgba(13,159,110,0.1);
         color: #0d9f6e;
@@ -367,7 +367,7 @@
     }
     .badge-secondary-role {
         font-family: 'Inter', sans-serif;
-        font-size: 11px; font-weight: 700;
+        font-size: 12.5px; font-weight: 700;
         padding: 4px 10px; border-radius: 20px;
         background: rgba(245,158,11,0.1);
         color: #b45309;
@@ -375,7 +375,7 @@
     }
     .badge-qty {
         font-family: 'Inter', sans-serif;
-        font-size: 11.5px; font-weight: 700;
+        font-size: 13px; font-weight: 700;
         padding: 3px 9px; border-radius: 6px;
         background: rgba(30,58,95,0.08);
         color: #1e3a5f;
@@ -386,7 +386,7 @@
     }
     .badge-no-qty {
         font-family: 'Inter', sans-serif;
-        font-size: 11px; font-weight: 700;
+        font-size: 12.5px; font-weight: 700;
         padding: 3px 9px; border-radius: 6px;
         background: rgba(220,53,69,0.08);
         color: #dc3545;
@@ -452,37 +452,37 @@
         align-items: center;
         gap: 8px;
         margin-bottom: 5px;
-        font-size: 12.5px;
+        font-size: 14px;
     }
     .branch-stock-row:last-child { margin-bottom: 0; }
     .branch-stock-name {
         font-weight: 600;
         color: #475569;
-        font-size: 12px;
+        font-size: 13.5px;
         min-width: 80px;
     }
 
     /* ─── Category Cell ─── */
-    .cat-main { font-weight: 600; color: #1e293b; font-size: 13px; }
-    .cat-sub   { font-size: 11.5px; color: #94a3b8; margin-top: 2px; }
+    .cat-main { font-weight: 600; color: #1e293b; font-size: 14px; }
+    .cat-sub   { font-size: 12.5px; color: #94a3b8; margin-top: 2px; }
 
     /* ─── Item Name Cell ─── */
     .item-name-text {
         font-weight: 600;
         color: #1e293b;
-        font-size: 13px;
-        max-width: 200px;
+        font-size: 14px;
+        max-width: 220px;
     }
 
     /* ─── Price Cell ─── */
     .price-cell {
         font-weight: 700;
         color: #1e293b;
-        font-size: 13px;
+        font-size: 14px;
         white-space: nowrap;
     }
     .price-cell .currency-label {
-        font-size: 10px;
+        font-size: 11.5px;
         font-weight: 600;
         color: #94a3b8;
         text-transform: uppercase;
@@ -493,7 +493,7 @@
     /* ─── Action Buttons ─── */
     .btn-view-product {
         font-family: 'Inter', sans-serif;
-        font-size: 12px;
+        font-size: 13.5px;
         font-weight: 600;
         padding: 6px 12px;
         border-radius: 7px;
@@ -515,7 +515,7 @@
 
     .btn-more-actions {
         font-family: 'Inter', sans-serif;
-        font-size: 12px;
+        font-size: 13.5px;
         font-weight: 600;
         padding: 6px 12px;
         border-radius: 7px;
@@ -547,7 +547,7 @@
     .custom-dropdown .dropdown-item {
         border-radius: 6px;
         padding: 9px 14px;
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 500;
         color: #334155;
         font-family: 'Inter', sans-serif;
@@ -1110,7 +1110,7 @@
                                             <span class="badge-qty stock-location-badge" data-product-id="{{ $product->id }}" title="Click to view shop &amp; warehouse stock">
                                                 @if(($product->piece_per_pack ?? 1) > 1)
                                                     {{ \App\Models\Product::formatCartonPieces((float)$stock['quantity'], (float)$product->piece_per_pack, $product->unit?->name) }}
-                                                    <small style="color:#64748b; font-size:10px;">({{ number_format($stock['quantity'], 0) }} Pcs)</small>
+                                                    <small style="color:#64748b; font-size:12px;">({{ number_format($stock['quantity'], 0) }} Pcs)</small>
                                                 @else
                                                     {{ $stock['quantity'] }}
                                                 @endif
@@ -1127,7 +1127,7 @@
                                     <span class="badge-qty stock-location-badge" data-product-id="{{ $product->id }}" title="Click to view shop &amp; warehouse stock">
                                         @if(($product->piece_per_pack ?? 1) > 1)
                                             {{ \App\Models\Product::formatCartonPieces((float)$product->branch_stock_qty, (float)$product->piece_per_pack, $product->unit?->name) }}
-                                            <small style="color:#64748b; font-size:10px;">({{ number_format($product->branch_stock_qty, 0) }} Pcs)</small>
+                                            <small style="color:#64748b; font-size:12px;">({{ number_format($product->branch_stock_qty, 0) }} Pcs)</small>
                                         @else
                                             {{ $product->branch_stock_qty }}
                                         @endif

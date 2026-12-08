@@ -213,14 +213,17 @@ class VendorController extends Controller
             }
 
             if ($request->filled('start_date')) {
-                $query->whereDate('created_at', '>=', $request->start_date);
+                $query->whereRaw('COALESCE(transaction_date, DATE(created_at)) >= ?', [$request->start_date]);
             }
 
             if ($request->filled('end_date')) {
-                $query->whereDate('created_at', '<=', $request->end_date);
+                $query->whereRaw('COALESCE(transaction_date, DATE(created_at)) <= ?', [$request->end_date]);
             }
 
-            $VendorLedgers = $query->orderBy('id', 'desc')->get();
+            $VendorLedgers = $query
+                ->orderByRaw('COALESCE(transaction_date, DATE(created_at)) DESC')
+                ->orderBy('id', 'desc')
+                ->get();
             
             // Filter vendors dropdown by branch
             $vendorQuery = Vendor::query();

@@ -92,13 +92,16 @@
                     <div>
                         <h4 class="rpt-header-title">Vendor Account Ledger</h4>
                         <div class="rpt-header-sub">
-                            <span><i class="fas fa-file-invoice-dollar mr-1" style="color: var(--coa-gold);"></i> Complete Supplier Transaction History & Running Balance &mdash; Ameen & Sons Corporate ERP</span>
+                            <span><i class="fas fa-file-invoice-dollar mr-1" style="color: var(--coa-gold);"></i> Complete Supplier Transaction History &amp; Running Balance</span>
                         </div>
                     </div>
                 </div>
                 <div class="d-flex align-items-center gap-2" id="printBtnWrap" style="display:none;">
                     <button id="waShareBtn" onclick="shareWhatsApp()" class="btn btn-sm btn-outline-light font-weight-bold" style="background: rgba(37, 211, 102, 0.2); border-color: #25D366; color: #25D366;">
                         <i class="fab fa-whatsapp mr-1"></i> WhatsApp
+                    </button>
+                    <button onclick="previewVendorReferenceLedger()" class="btn btn-sm btn-warning font-weight-bold text-dark">
+                        <i class="fas fa-eye mr-1"></i> Preview
                     </button>
                     <button onclick="printVendorReferenceLedger()" class="btn btn-sm btn-outline-light font-weight-bold">
                         <i class="fas fa-print mr-1"></i> Print
@@ -126,7 +129,7 @@
                                 </select>
                             </div>
                         @else
-                            <input type="hidden" id="branch_id" value="{{ $user->branch_id ?? '' }}">
+                            <input type="hidden" id="branch_id" value="{{ $user->branch_id ?? '' }}" data-branch-name="{{ $user->branch->name ?? '' }}">
                         @endif
 
                         <div class="col-md-{{ ($user && $user->hasRole('super admin')) ? '3' : '4' }}">
@@ -233,6 +236,26 @@
             {{-- 4.5 Dedicated Reference Print Container (Matches Reference Ledger Exactly) --}}
             <div id="referencePrintContainer"></div>
 
+            {{-- 4.6 Full-Document Preview Overlay (Fit-to-Screen, Zero Bootstrap-version dependency) --}}
+            <div id="vendorLedgerPreviewOverlay" style="display:none; position:fixed; inset:0; z-index:99999; background:rgba(15,23,42,0.78); align-items:center; justify-content:center; padding:12px; overflow:hidden;" onclick="if(event.target === this) closeVendorLedgerPreview();">
+                <div style="width:min(96vw, 1080px); max-height:calc(100vh - 24px); background:#e2e8f0; border-radius:12px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,0.35); display:flex; flex-direction:column;">
+                    <div style="background:#14213d; color:#fff; padding:10px 16px; display:flex; align-items:center; justify-content:space-between; flex-shrink:0;">
+                        <div style="font-weight:700; font-size:14px;">
+                            <i class="fas fa-file-invoice mr-2" style="color:#d9c08c;"></i>Vendor Ledger Document Preview
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <button type="button" class="btn btn-sm btn-warning font-weight-bold text-dark" onclick="printVendorReferenceLedger()">
+                                <i class="fas fa-print mr-1"></i> Print
+                            </button>
+                            <button type="button" class="btn btn-sm btn-light font-weight-bold" onclick="closeVendorLedgerPreview()">
+                                <i class="fas fa-times mr-1"></i> Close
+                            </button>
+                        </div>
+                    </div>
+                    <div id="vendorLedgerPreviewBody" class="vl-preview-host" style="padding:14px; overflow:hidden; flex:1 1 auto; display:flex; align-items:flex-start; justify-content:center;"></div>
+                </div>
+            </div>
+
         </div>
     </div>
 </div>
@@ -322,15 +345,210 @@ tr.r-grand .b-cr { color:#4ade80 !important; font-weight:800; }
 /* Toggle Details CSS */
 #ledgerTable.hide-details .detail-row { display: none !important; }
 
-/* Reference Print Container Styles */
+/* Reference Print & Preview Container Styles */
 #referencePrintContainer {
     display: none;
+}
+#referencePrintContainer,
+.vl-preview-host {
+    --ink: #14213d;
+    --muted: #5d6778;
+    --line: #d9dee7;
+    --soft: #f4f6f9;
+    --brass: #a8843f;
+    --paper: #ffffff;
+    font: 13px/1.5 "Segoe UI", Helvetica, Arial, sans-serif;
+    color: var(--ink);
+}
+#referencePrintContainer .vl-page,
+.vl-preview-host .vl-page {
+    width: 100%;
+    max-width: 1000px;
+    margin: 0 auto;
+    background: var(--paper);
+    padding: 22px 28px;
+    border-top: 6px solid var(--ink);
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
+}
+.vl-preview-host .vl-info {
+    padding: 12px 0;
+}
+.vl-preview-host .vl-summary {
+    margin-bottom: 14px;
+}
+.vl-preview-host .vl-sign {
+    margin-top: 38px;
+}
+#referencePrintContainer .vl-header,
+.vl-preview-host .vl-header {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--brass);
+}
+#referencePrintContainer .vl-header h1,
+.vl-preview-host .vl-header h1 {
+    font: 700 28px/1.2 Georgia, "Times New Roman", serif;
+    color: var(--ink);
+    margin: 0;
+}
+#referencePrintContainer .vl-header h2,
+.vl-preview-host .vl-header h2 {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--brass);
+    margin: 2px 0 0 0;
+}
+#referencePrintContainer .vl-meta,
+.vl-preview-host .vl-meta {
+    text-align: right;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+#referencePrintContainer .vl-info,
+.vl-preview-host .vl-info {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 32px;
+    padding: 18px 0;
+}
+#referencePrintContainer .vl-info dl,
+.vl-preview-host .vl-info dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 20px;
+    align-content: start;
+    margin: 0;
+}
+#referencePrintContainer .vl-info dt,
+.vl-preview-host .vl-info dt {
+    color: var(--muted);
+    font-weight: 400;
+}
+#referencePrintContainer .vl-info dd,
+.vl-preview-host .vl-info dd {
+    font-weight: 600;
+    margin: 0;
+    color: var(--ink);
+}
+#referencePrintContainer .vl-info .vl-period dd,
+.vl-preview-host .vl-info .vl-period dd {
+    text-align: right;
+}
+#referencePrintContainer .vl-summary,
+.vl-preview-host .vl-summary {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    background: var(--soft);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    margin-bottom: 20px;
+}
+#referencePrintContainer .vl-summary > div,
+.vl-preview-host .vl-summary > div {
+    padding: 12px 16px;
+    border-left: 1px solid var(--line);
+}
+#referencePrintContainer .vl-summary > div:first-child,
+.vl-preview-host .vl-summary > div:first-child {
+    border-left: 0;
+}
+#referencePrintContainer .vl-summary span,
+.vl-preview-host .vl-summary span {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+}
+#referencePrintContainer .vl-summary b,
+.vl-preview-host .vl-summary b {
+    font-size: 18px;
+    color: var(--ink);
+}
+#referencePrintContainer .vl-summary .vl-close,
+.vl-preview-host .vl-summary .vl-close {
+    background: #14213d;
+    color: #ffffff;
+    border-radius: 0 5px 5px 0;
+}
+#referencePrintContainer .vl-summary .vl-close span,
+.vl-preview-host .vl-summary .vl-close span {
+    color: #d9c08c;
+}
+#referencePrintContainer .vl-summary .vl-close b,
+.vl-preview-host .vl-summary .vl-close b {
+    color: #ffffff;
+}
+#referencePrintContainer .vl-wrap,
+.vl-preview-host .vl-wrap {
+    overflow-x: auto;
+}
+#referencePrintContainer table,
+.vl-preview-host table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+    font-size: 12.5px;
+}
+#referencePrintContainer th,
+.vl-preview-host th {
+    background: #14213d;
+    color: #ffffff;
+    font-weight: 600;
+    text-align: left;
+    padding: 10px 8px;
+    white-space: nowrap;
+    border: none;
+}
+#referencePrintContainer td,
+.vl-preview-host td {
+    padding: 11px 8px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+    color: var(--ink);
+}
+#referencePrintContainer tbody tr:nth-child(even),
+.vl-preview-host tbody tr:nth-child(even) {
+    background: var(--soft);
+}
+#referencePrintContainer .n,
+.vl-preview-host .n {
+    text-align: right;
+    white-space: nowrap;
+}
+#referencePrintContainer .nw,
+.vl-preview-host .nw {
+    white-space: nowrap;
+}
+#referencePrintContainer tfoot td,
+.vl-preview-host tfoot td {
+    font-weight: 700;
+    border-top: 2px solid var(--ink);
+    border-bottom: 4px double var(--ink);
+    background: #ffffff;
+}
+#referencePrintContainer .vl-sign,
+.vl-preview-host .vl-sign {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 60px;
+    margin-top: 80px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+#referencePrintContainer .vl-sign div,
+.vl-preview-host .vl-sign div {
+    border-top: 1px solid var(--ink);
+    padding-top: 6px;
 }
 
 @media print {
     @page {
-        size: A4 portrait;
-        margin: 6mm 8mm 8mm 8mm;
+        size: A4 landscape;
+        margin: 10mm;
     }
 
     /* Force background colors and borders to print properly */
@@ -342,9 +560,15 @@ tr.r-grand .b-cr { color:#4ade80 !important; font-weight:800; }
     /* Completely hide everything else on the page */
     .header-navbar, .sidebar, .sidebar-wrapper, .app-header, .main-header,
     .footer, .card, form, button, .btn, .btn-group, .modal, .modal-backdrop,
-    .rpt-header-bar, #kpiSummaryCards, .nav, .navbar, .topbar, #ledgerBox, #loader {
+    .rpt-header-bar, #kpiSummaryCards, .nav, .navbar, .topbar, #ledgerBox, #loader,
+    #vendorLedgerPreviewOverlay {
         display: none !important;
         visibility: hidden !important;
+    }
+
+    body {
+        background: #ffffff !important;
+        padding: 0 !important;
     }
 
     body * {
@@ -365,8 +589,21 @@ tr.r-grand .b-cr { color:#4ade80 !important; font-weight:800; }
         margin: 0 !important;
         padding: 0 !important;
         background: #ffffff !important;
-        color: #000000 !important;
+        color: #14213d !important;
         box-sizing: border-box !important;
+    }
+
+    #referencePrintContainer .vl-page {
+        max-width: none !important;
+        padding: 12px 0 !important;
+    }
+
+    #referencePrintContainer .vl-info {
+        grid-template-columns: 2fr 1fr !important;
+    }
+
+    #referencePrintContainer .vl-summary {
+        grid-template-columns: repeat(4, 1fr) !important;
     }
 
     #referencePrintContainer table {
@@ -382,7 +619,9 @@ tr.r-grand .b-cr { color:#4ade80 !important; font-weight:800; }
         display: table-footer-group !important;
     }
 
-    #referencePrintContainer tr {
+    #referencePrintContainer tr,
+    #referencePrintContainer .vl-sign {
+        break-inside: avoid !important;
         page-break-inside: avoid !important;
     }
 }
@@ -802,13 +1041,24 @@ $(document).ready(function () {
         var ob = n(res.opening_balance);
         var txns = res.transactions || [];
 
-        // Branch detection
+        // Branch detection (works for both Super Admin select & Branch user hidden input)
         var branchName = '';
         var bSel = document.getElementById('branch_id');
-        if (bSel && bSel.selectedIndex > 0) {
-            var txt = bSel.options[bSel.selectedIndex].text;
-            if (txt && txt.indexOf('--') === -1) branchName = txt.trim();
+        if (bSel) {
+            if (bSel.tagName === 'SELECT' && bSel.selectedIndex >= 0) {
+                var txt = bSel.options[bSel.selectedIndex].text;
+                if (txt && txt.indexOf('--') === -1) branchName = txt.trim();
+            } else if (bSel.getAttribute('data-branch-name')) {
+                branchName = bSel.getAttribute('data-branch-name').trim();
+            }
         }
+        if (!branchName && res.branch_name) {
+            branchName = String(res.branch_name).trim();
+        }
+        if (!branchName && v.branch && v.branch.name) {
+            branchName = String(v.branch.name).trim();
+        }
+        var headerTitle = branchName || 'All Branches';
 
         // Date formatting helper: 2026-10-28 -> 28-Oct-2026
         function refDate(dStr) {
@@ -834,15 +1084,15 @@ $(document).ready(function () {
             return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         }
 
-        // Current Date & Time for header
+        // Current Date & Time for header (08-Dec-2026, 10:37 am)
         var now = new Date();
-        var monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-        var pDate = String(now.getDate()).padStart(2, '0') + '-' + monthNames[now.getMonth()] + '-' + now.getFullYear();
+        var shortMonths = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        var pDate = String(now.getDate()).padStart(2, '0') + '-' + shortMonths[now.getMonth()] + '-' + now.getFullYear();
         var hrs = now.getHours();
         var mins = String(now.getMinutes()).padStart(2, '0');
         var ampm = hrs >= 12 ? 'pm' : 'am';
         hrs = hrs % 12; hrs = hrs ? hrs : 12;
-        var pDateTime = pDate + ' &nbsp;&nbsp; ' + hrs + ':' + mins + ' ' + ampm;
+        var pDateTime = 'Printed: ' + pDate + ', ' + hrs + ':' + mins + ' ' + ampm;
 
         // Financial Year
         var finYear = (start && start.length >= 4) ? start.substring(0, 4) : now.getFullYear();
@@ -852,92 +1102,60 @@ $(document).ready(function () {
         var acDesc = (v.name || 'VENDOR').toUpperCase();
         var acSub = '';
         if (v.company && v.company !== '-') acSub += v.company;
-        if (v.mobile && v.mobile !== '-') acSub += (acSub ? ' &nbsp;|&nbsp; ' : '') + 'Ph: ' + v.mobile;
+        if (v.mobile && v.mobile !== '-') acSub += (acSub ? ' | ' : '') + 'Ph: ' + v.mobile;
+
+        var finalClose = n(res.closing_balance);
+        var obLabel = fmt2(Math.abs(ob)) + ' ' + (ob < 0 ? 'Dr' : 'Cr');
+        var closeSide = finalClose < 0 ? 'Dr' : 'Cr';
 
         var html = '';
-        html += '<div style="font-family: \'Segoe UI\', Tahoma, Arial, sans-serif; color: #000; padding: 2px;">';
+        html += '<main class="vl-page">';
 
-        // 1. TOP HEADER (Center company name, report title, right date/time/page)
-        html += '<div style="position: relative; text-align: center; margin-bottom: 14px;">';
-        html += '  <div style="font-family: \'Times New Roman\', Times, Georgia, serif; font-size: 24px; font-weight: bold; color: #000; letter-spacing: 0.5px;">Ameen &amp; Sons</div>';
-        if (branchName) {
-            html += '  <div style="font-size: 12px; font-weight: 600; color: #333; margin-top: 1px;">Branch: ' + branchName + '</div>';
-        }
-        html += '  <div style="font-size: 15px; font-weight: 700; color: #111; margin-top: 3px;">Vendor Ledger Report</div>';
-        html += '  <div style="position: absolute; right: 0; top: 0; text-align: right; font-size: 11px; line-height: 1.4; color: #222;">';
-        html += '    <div>' + pDateTime + '</div>';
-        html += '    <div style="margin-top: 2px;">Page 1 of 1</div>';
-        html += '  </div>';
-        html += '</div>';
+        // 1. TOP HEADER
+        html += '<header class="vl-header">';
+        html += '  <div><h1>' + headerTitle + '</h1><h2>Vendor Ledger Report</h2></div>';
+        html += '  <div class="vl-meta">' + pDateTime + '<br>Page 1 of 1</div>';
+        html += '</header>';
 
-        // 2. ACCOUNT HEADER ROW (Left rounded box + Right dates)
-        html += '<div style="display: flex; justify-content: space-between; align-items: stretch; margin-bottom: 8px;">';
-        // Left Box
-        html += '  <div style="width: 63%; border: 1.5px solid #000; border-radius: 14px; padding: 8px 14px; font-size: 12px; line-height: 1.5; box-sizing: border-box;">';
-        html += '    <div><strong>A/C Code :</strong> &nbsp; <span style="font-family: monospace; font-size: 12.5px;">' + acCode + '</span></div>';
-        html += '    <div style="margin-top: 2px;"><strong>A/C Description :</strong> &nbsp; <strong style="font-size: 12.5px;">' + acDesc + '</strong></div>';
-        if (acSub) {
-            html += '    <div style="font-size: 10.5px; color: #333; margin-top: 1px; padding-left: 110px;">' + acSub + '</div>';
-        }
-        html += '  </div>';
-        // Right Dates
-        html += '  <div style="width: 33%; display: flex; flex-direction: column; justify-content: center; font-size: 12px; box-sizing: border-box;">';
-        html += '    <div style="display: flex; align-items: baseline; margin-bottom: 8px;">';
-        html += '      <strong style="width: 80px;">From Date :</strong>';
-        html += '      <span style="flex: 1; border-bottom: 1px solid #000; text-align: center; font-weight: 600; padding-bottom: 2px;">' + refDate(start) + '</span>';
-        html += '    </div>';
-        html += '    <div style="display: flex; align-items: baseline;">';
-        html += '      <strong style="width: 80px;">To Date :</strong>';
-        html += '      <span style="flex: 1; border-bottom: 1px solid #000; text-align: center; font-weight: 600; padding-bottom: 2px;">' + refDate(end) + '</span>';
-        html += '    </div>';
-        html += '  </div>';
-        html += '</div>';
+        // 2. ACCOUNT INFO & PERIOD
+        html += '<section class="vl-info">';
+        html += '  <dl>';
+        html += '    <dt>A/C Code</dt><dd>' + acCode + '</dd>';
+        html += '    <dt>A/C Description</dt><dd>' + acDesc + (acSub ? ' <span style="font-weight:400;color:#5d6778;font-size:11.5px;">(' + acSub + ')</span>' : '') + '</dd>';
+        html += '    <dt>Financial Year</dt><dd>' + finYear + '</dd>';
+        html += '    <dt>Year Opening Balance</dt><dd>' + obLabel + '</dd>';
+        html += '  </dl>';
+        html += '  <dl class="vl-period">';
+        html += '    <dt>From Date</dt><dd>' + refDate(start) + '</dd>';
+        html += '    <dt>To Date</dt><dd>' + refDate(end) + '</dd>';
+        html += '  </dl>';
+        html += '</section>';
 
-        // 3. SUB-BOXES ROW (Left: Financial Year & Op Bal, Right: Balance Before)
-        html += '<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">';
-        // Left Sub-box
-        html += '  <div style="width: 48%; border: 1.5px solid #000; border-radius: 12px; padding: 6px 14px; font-size: 11.5px; line-height: 1.5; box-sizing: border-box;">';
-        html += '    <div><strong>Financial Year :</strong> &nbsp;&nbsp;&nbsp;&nbsp; <span>' + finYear + '</span></div>';
-        html += '    <div style="display: flex; justify-content: space-between; margin-top: 2px;">';
-        html += '      <span><strong>Year Op. Bal :</strong> &nbsp; ' + fmt2(Math.abs(ob)) + '</span>';
-        html += '      <strong>' + (ob < 0 ? 'Debit' : 'Credit') + '</strong>';
-        html += '    </div>';
-        html += '  </div>';
-        // Right Sub-box
-        html += '  <div style="width: 38%; border: 1.5px solid #000; border-radius: 12px; padding: 10px 16px; font-size: 12px; display: flex; justify-content: space-between; align-items: center; box-sizing: border-box;">';
-        html += '    <strong>Balance Before :</strong>';
-        html += '    <strong style="font-size: 13px; font-family: monospace;">' + fmt2(Math.abs(ob)) + '</strong>';
-        html += '  </div>';
-        html += '</div>';
+        // 3. 4-CARD SUMMARY STRIP
+        html += '<section class="vl-summary">';
+        html += '  <div><span>Balance Before</span><b>' + fmt2(Math.abs(ob)) + '</b></div>';
+        html += '  <div><span>Period Debit</span><b>' + fmt2(res.total_debit) + '</b></div>';
+        html += '  <div><span>Period Credit</span><b>' + fmt2(res.total_credit) + '</b></div>';
+        html += '  <div class="vl-close"><span>Closing Balance (' + closeSide + ')</span><b>' + fmt2(Math.abs(finalClose)) + '</b></div>';
+        html += '</section>';
 
-        // 4. THE 9-COLUMN ACCOUNTING TABLE
-        html += '<table style="width: 100%; border-collapse: collapse; font-size: 10.5px; margin-top: 4px; font-family: inherit;">';
-        html += '  <thead>';
-        html += '    <tr style="background: #f1f3f5; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000;">';
-        html += '      <th style="border: 1px solid #555; padding: 4px 3px; text-align: center; width: 75px;">Date</th>';
-        html += '      <th style="border: 1px solid #555; padding: 4px 3px; text-align: center; width: 95px;">Voucher #</th>';
-        html += '      <th style="border: 1px solid #555; padding: 4px 3px; text-align: center; width: 55px;">Ref #</th>';
-        html += '      <th style="border: 1px solid #555; padding: 4px 3px; text-align: center; width: 55px;">Doc. #</th>';
-        html += '      <th style="border: 1px solid #555; padding: 4px 6px; text-align: left;">Remarks</th>';
-        html += '      <th style="border: 1px solid #555; padding: 4px 3px; text-align: center; width: 70px;">Cheque #</th>';
-        html += '      <th style="border: 1px solid #555; padding: 4px 6px; text-align: right; width: 95px;">Debit</th>';
-        html += '      <th style="border: 1px solid #555; padding: 4px 6px; text-align: right; width: 95px;">Credit</th>';
-        html += '      <th style="border: 1px solid #555; padding: 4px 6px; text-align: right; width: 105px;">Balance</th>';
-        html += '    </tr>';
-        html += '  </thead>';
+        // 4. 9-COLUMN TABLE
+        html += '<div class="vl-wrap">';
+        html += '<table>';
+        html += '  <thead><tr><th>Date</th><th>Voucher #</th><th>Ref #</th><th>Doc. #</th><th>Remarks</th><th>Cheque #</th><th class="n">Debit</th><th class="n">Credit</th><th class="n">Balance</th></tr></thead>';
         html += '  <tbody>';
 
         // ROW 1: OPENING BALANCE
-        html += '    <tr style="border-bottom: 1px solid #777;">';
-        html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;">' + refDate(start) + '</td>';
-        html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;">-</td>';
-        html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;"></td>';
-        html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;"></td>';
-        html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: left;"><strong>OPENING BALANCE</strong></td>';
-        html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;"></td>';
-        html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: right;">' + (ob < 0 ? fmt2(Math.abs(ob)) : '0.00') + '</td>';
-        html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: right;">' + (ob > 0 ? fmt2(ob) : '0.00') + '</td>';
-        html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: right; font-weight: bold;">' + fmt2(Math.abs(ob)) + '</td>';
+        html += '    <tr>';
+        html += '      <td class="nw">' + refDate(start) + '</td>';
+        html += '      <td>-</td>';
+        html += '      <td></td>';
+        html += '      <td></td>';
+        html += '      <td><b>Opening Balance</b></td>';
+        html += '      <td></td>';
+        html += '      <td class="n">' + (ob < 0 ? fmt2(Math.abs(ob)) : '0.00') + '</td>';
+        html += '      <td class="n">' + (ob > 0 ? fmt2(ob) : '0.00') + '</td>';
+        html += '      <td class="n"><b>' + fmt2(Math.abs(ob)) + '</b></td>';
         html += '    </tr>';
 
         // TRANSACTION ROWS
@@ -974,16 +1192,16 @@ $(document).ready(function () {
                 }
                 if (!remarks) remarks = header.description || 'PURCHASE INVOICE';
 
-                html += '    <tr style="border-bottom: 1px solid #777;">';
-                html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;">' + refDate(header.date) + '</td>';
-                html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center; font-weight: 600;">' + (header.vno || '') + '</td>';
-                html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;">' + refVal + '</td>';
-                html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;">' + docVal + '</td>';
-                html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: left;">' + remarks + '</td>';
-                html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;"></td>';
-                html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: right;">0.00</td>';
-                html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: right;">' + (credit > 0 ? fmt2(credit) : '0.00') + '</td>';
-                html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: right; font-weight: 600;">' + (header.balance !== null ? fmt2(Math.abs(header.balance)) : '') + '</td>';
+                html += '    <tr>';
+                html += '      <td class="nw">' + refDate(header.date) + '</td>';
+                html += '      <td class="nw">' + (header.vno || '') + '</td>';
+                html += '      <td>' + refVal + '</td>';
+                html += '      <td class="nw">' + docVal + '</td>';
+                html += '      <td>' + remarks + '</td>';
+                html += '      <td></td>';
+                html += '      <td class="n">0.00</td>';
+                html += '      <td class="n">' + (credit > 0 ? fmt2(credit) : '0.00') + '</td>';
+                html += '      <td class="n"><b>' + (header.balance !== null ? fmt2(Math.abs(header.balance)) : '') + '</b></td>';
                 html += '    </tr>';
                 continue;
             }
@@ -1001,16 +1219,16 @@ $(document).ready(function () {
             var cr = n(t.credit);
             var bal = t.balance !== null && t.balance !== undefined ? fmt2(Math.abs(t.balance)) : '';
 
-            html += '    <tr style="border-bottom: 1px solid #777;">';
-            html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;">' + dVal + '</td>';
-            html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center; font-weight: 600;">' + vVal + '</td>';
-            html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;">' + rVal + '</td>';
-            html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;">' + docNo + '</td>';
-            html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: left;">' + remVal + '</td>';
-            html += '      <td style="border: 1px solid #777; padding: 4px 3px; text-align: center;">' + chqVal + '</td>';
-            html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: right;">' + (dr > 0 ? fmt2(dr) : '0.00') + '</td>';
-            html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: right;">' + (cr > 0 ? fmt2(cr) : '0.00') + '</td>';
-            html += '      <td style="border: 1px solid #777; padding: 4px 6px; text-align: right; font-weight: 600;">' + bal + '</td>';
+            html += '    <tr>';
+            html += '      <td class="nw">' + dVal + '</td>';
+            html += '      <td class="nw">' + vVal + '</td>';
+            html += '      <td>' + rVal + '</td>';
+            html += '      <td class="nw">' + docNo + '</td>';
+            html += '      <td>' + remVal + '</td>';
+            html += '      <td>' + chqVal + '</td>';
+            html += '      <td class="n">' + (dr > 0 ? fmt2(dr) : '0.00') + '</td>';
+            html += '      <td class="n">' + (cr > 0 ? fmt2(cr) : '0.00') + '</td>';
+            html += '      <td class="n"><b>' + bal + '</b></td>';
             html += '    </tr>';
 
             i++;
@@ -1019,37 +1237,81 @@ $(document).ready(function () {
         html += '  </tbody>';
 
         // 5. TOTALS ROW (Footer)
-        var finalClose = n(res.closing_balance);
         html += '  <tfoot>';
-        html += '    <tr style="background: #f8fafc; font-weight: bold; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000;">';
-        html += '      <td colspan="6" style="border: 1px solid #555; padding: 6px 8px; text-align: right; font-size: 11px;">Total Sum :</td>';
-        html += '      <td style="border: 1px solid #555; padding: 6px 6px; text-align: right; font-size: 11px;">' + fmt2(res.total_debit) + '</td>';
-        html += '      <td style="border: 1px solid #555; padding: 6px 6px; text-align: right; font-size: 11px;">' + fmt2(res.total_credit) + '</td>';
-        html += '      <td style="border: 1px solid #555; padding: 6px 6px; text-align: right; font-size: 11px;">' + fmt2(Math.abs(finalClose)) + '</td>';
+        html += '    <tr>';
+        html += '      <td colspan="6" class="n">Period Total</td>';
+        html += '      <td class="n">' + fmt2(res.total_debit) + '</td>';
+        html += '      <td class="n">' + fmt2(res.total_credit) + '</td>';
+        html += '      <td class="n">' + fmt2(Math.abs(finalClose)) + '</td>';
         html += '    </tr>';
         html += '  </tfoot>';
         html += '</table>';
+        html += '</div>';
 
         // 6. SIGNATURE LINES
-        html += '<div style="margin-top: 45px; display: flex; justify-content: space-between; padding: 0 40px; page-break-inside: avoid;">';
-        html += '  <div style="text-align: center; width: 160px;">';
-        html += '    <div style="border-top: 1.5px solid #000; padding-top: 5px; font-weight: bold; font-size: 11px;">Prepared By</div>';
-        html += '  </div>';
-        html += '  <div style="text-align: center; width: 160px;">';
-        html += '    <div style="border-top: 1.5px solid #000; padding-top: 5px; font-weight: bold; font-size: 11px;">Checked By</div>';
-        html += '  </div>';
-        html += '  <div style="text-align: center; width: 160px;">';
-        html += '    <div style="border-top: 1.5px solid #000; padding-top: 5px; font-weight: bold; font-size: 11px;">Authorized By</div>';
-        html += '  </div>';
-        html += '</div>';
+        html += '<footer class="vl-sign"><div>Prepared By</div><div>Checked By</div><div>Authorized By</div></footer>';
 
-        html += '</div>';
+        html += '</main>';
 
         var container = document.getElementById('referencePrintContainer');
         if (container) {
             container.innerHTML = html;
         }
     }
+
+    /* Preview Trigger */
+    window.previewVendorReferenceLedger = function() {
+        if (!lastVendorResponse || !lastVendorResponse.vendor) {
+            alert('Please choose a vendor and click GENERATE first.');
+            return;
+        }
+        buildVendorReferencePrint(lastVendorResponse, lastStartDate, lastEndDate);
+        var src = document.getElementById('referencePrintContainer');
+        var dst = document.getElementById('vendorLedgerPreviewBody');
+        var overlay = document.getElementById('vendorLedgerPreviewOverlay');
+        if (src && dst) {
+            dst.innerHTML = src.innerHTML;
+            dst.style.overflow = 'hidden';
+        }
+        if (overlay) {
+            overlay.style.display = 'flex';
+            document.body.style.overflow = 'hidden';
+
+            // Fit document cleanly to viewport without scrollbars
+            var pageEl = dst ? dst.querySelector('.vl-page') : null;
+            if (pageEl && dst) {
+                pageEl.style.zoom = '1';
+                var availW = dst.clientWidth - 28;
+                var availH = window.innerHeight - 108;
+                var natW = pageEl.scrollWidth;
+                var natH = pageEl.scrollHeight;
+                var scale = Math.min(1, availW / natW, availH / natH);
+                if (scale < 0.55) {
+                    // Very long multi-page ledger: keep readable scale and allow smooth inner scroll
+                    pageEl.style.zoom = '0.75';
+                    dst.style.overflowY = 'auto';
+                    dst.style.overflowX = 'hidden';
+                } else {
+                    pageEl.style.zoom = String(scale.toFixed(3));
+                    dst.style.overflow = 'hidden';
+                }
+            }
+        }
+    };
+
+    window.closeVendorLedgerPreview = function() {
+        var overlay = document.getElementById('vendorLedgerPreviewOverlay');
+        if (overlay) {
+            overlay.style.display = 'none';
+            document.body.style.overflow = '';
+        }
+    };
+
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+            closeVendorLedgerPreview();
+        }
+    });
 
     /* Print Trigger */
     window.printVendorReferenceLedger = function() {

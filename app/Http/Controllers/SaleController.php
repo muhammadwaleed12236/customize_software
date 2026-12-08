@@ -8198,15 +8198,11 @@ public function finddc($invoice)
     }
 
     /**
-     * Non-admin roles cannot change product retail price during sale; enforce Product Profile price.
+     * Allow all users to edit retail price during sale; fallback to Product Profile price only if submitted <= 0.
      */
     private function resolveSaleRetailPrice(int $productId, ?int $variantId, ?string $saleUnit, float $submittedPrice): float
     {
-        $user = Auth::user();
-        if ($user && $user->hasRole(['super admin', 'admin'])) {
-            return $submittedPrice;
-        }
-        if (!$productId) {
+        if ($submittedPrice > 0 || !$productId) {
             return $submittedPrice;
         }
 

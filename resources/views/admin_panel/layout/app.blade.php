@@ -784,7 +784,7 @@
                          🛒 Purchase & Stock
                          Show if user has ANY purchase/warehouse/inventory permission
                     *===========================-->
-                        @if(Auth::user()->canAny(['purchase.view', 'purchase.order.view', 'purchase.order.create', 'inward.gatepass.view', 'vendor.view', 'vendor.ledger', 'warehouse.view', 'warehouse.manage', 'warehouse.stock.view', 'stock.transfer.view', 'warehouse.orders.view', 'stock.request.view']) || Auth::user()->hasRole('super admin'))
+                        @if(Auth::user()->canAny(['purchase.view', 'purchase.order.view', 'purchase.order.create', 'purchase.return.view', 'purchase.return.create', 'inward.gatepass.view', 'vendor.view', 'vendor.ledger', 'warehouse.view', 'warehouse.manage', 'warehouse.stock.view', 'stock.transfer.view', 'warehouse.orders.view', 'stock.request.view']) || Auth::user()->hasRole('super admin'))
                         <li class="nav-item">
                             <a href="#" class="nav-link">
                                 <i class="menu_icon fas fa-boxes"></i>
@@ -795,7 +795,7 @@
                                 <ul class="submenu-item" style="display: flex; flex-direction: row; gap: 20px; list-style: none;">
 
                                     {{-- Column 1: Purchase Orders --}}
-                                    @if(Auth::user()->canAny(['purchase.view', 'purchase.order.view', 'purchase.order.create', 'inward.gatepass.view', 'vendor.view', 'vendor.ledger']))
+                                    @if(Auth::user()->canAny(['purchase.view', 'purchase.order.view', 'purchase.order.create', 'purchase.return.view', 'purchase.return.create', 'inward.gatepass.view', 'vendor.view', 'vendor.ledger']))
                                     <li style="flex: 1;">
                                         <a href="#" style="font-weight: 600; color: #2980b9; padding: 6px 8px; cursor: default;" onclick="return false;">
                                             <i class="fas fa-shopping-cart"></i> Purchase Orders
@@ -812,6 +812,12 @@
                                             @endcan
                                             @can('purchase.view')
                                             <li><a href="{{route('Purchase.home')}}"><i class="fas fa-file-invoice"></i> Purchase Invoice</a></li>
+                                            @endcan
+                                            @can('purchase.return.view')
+                                            <li><a href="{{route('purchase.return.index')}}"><i class="fas fa-undo-alt"></i> Purchase Returns</a></li>
+                                            @endcan
+                                            @can('purchase.return.create')
+                                            <li><a href="{{route('purchase.direct_return.create')}}"><i class="fas fa-undo"></i> Direct Purchase Return</a></li>
                                             @endcan
                                             @can('vendor.view')
                                             <li><a href="{{url('vendorlist')}}"><i class="fas fa-truck"></i> Vendors</a></li>
@@ -1075,6 +1081,7 @@
                                         <ul class="rpt-col-list">
                                             @can('report.product.ledger.view')
                                             <li><a href="{{ route('report.product_ledger') }}"><i class="fa-solid fa-boxes-stacked"></i> Product Ledger</a></li>
+                                            <li><a href="{{ route('report.rate_ledger') }}"><i class="fas fa-tags"></i> Rate Ledger</a></li>
                                             @endcan
                                             @can('report.item.stock.view')
                                             <li><a href="{{ route('report.item_stock') }}"><i class="fas fa-cubes"></i> Item Stock Report</a></li>

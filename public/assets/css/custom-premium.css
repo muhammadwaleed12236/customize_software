@@ -220,9 +220,9 @@ nav.rt_nav_header {
 
 .nav.page-navigation .nav-item .nav-link {
     color: var(--gray-600) !important;
-    font-family: Calibri, 'Segoe UI', system-ui, -apple-system, sans-serif !important;
+    font-family: Arial, sans-serif !important;
     font-weight: 500 !important;
-    font-size: 1rem !important;
+    font-size: 1.1rem !important;
     padding: 14px 10px !important;
     border-bottom: 3px solid transparent !important;
     border-radius: 0 !important;
@@ -248,13 +248,13 @@ nav.rt_nav_header {
 }
 
 .nav.page-navigation .nav-item .menu-title {
-    font-family: Calibri, 'Segoe UI', system-ui, -apple-system, sans-serif !important;
-    font-size: 1rem !important;
+    font-family: Arial, sans-serif !important;
+    font-size: 1.1rem !important;
     margin-left: 0 !important;
 }
 
 .nav.page-navigation .nav-item .menu_icon {
-    font-size: 1rem !important;
+    font-size: 1.1rem !important;
     color: inherit !important;
 }
 
@@ -1545,8 +1545,8 @@ footer .footer-area p {
 
     .rt_nav_header.horizontal-layout .nav-bottom .page-navigation > .nav-item > .nav-link {
         padding: 13px 18px !important;
-        font-family: Calibri, 'Segoe UI', system-ui, -apple-system, sans-serif !important;
-        font-size: 1rem !important;
+        font-family: Arial, sans-serif !important;
+        font-size: 1.1rem !important;
         font-weight: 600 !important;
         color: #1e293b !important;
         display: flex !important;
@@ -1561,8 +1561,8 @@ footer .footer-area p {
     .rt_nav_header.horizontal-layout .nav-bottom .page-navigation > .nav-item > .nav-link .menu-title {
         flex-grow: 1 !important;
         margin-left: 12px !important;
-        font-family: Calibri, 'Segoe UI', system-ui, -apple-system, sans-serif !important;
-        font-size: 1rem !important;
+        font-family: Arial, sans-serif !important;
+        font-size: 1.1rem !important;
         color: #1e293b !important;
     }
 

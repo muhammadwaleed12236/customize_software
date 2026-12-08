@@ -235,7 +235,7 @@ class ProductProfilePricingTest extends TestCase
         $purchase = Purchase::firstOrFail();
         $this->assertEqualsWithDelta(5000.0, (float)$purchase->net_amount, 0.01);
 
-        // Non-admin submits tampered sale retail_price 500 -> must be forced to 3200
+        // Non-admin can edit sale retail_price (submitted 500 is accepted on sale)
         $saleRes = $this->postJson('/sale/ajax/post', [
             'branch_id'      => $this->branch->id,
             'customer_id'    => null,
@@ -251,7 +251,7 @@ class ProductProfilePricingTest extends TestCase
 
         $sale = Sale::firstOrFail();
         $saleItem = SaleItem::where('sale_id', $sale->id)->firstOrFail();
-        $this->assertEqualsWithDelta(3200.0, (float)$saleItem->retail_price, 0.01);
+        $this->assertEqualsWithDelta(500.0, (float)$saleItem->retail_price, 0.01);
     }
 
     public function test_product_profile_saves_standard_and_customize_packaging_types_and_renders_fields(): void
