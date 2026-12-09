@@ -493,7 +493,7 @@ class PurchaseController extends Controller
                 $pid = (int)($pid ?? 0);
                 $variantId = !empty($variantIds[$i]) ? (int)$variantIds[$i] : null;
                 $qty = (float)($qtys[$i] ?? 0);
-                $price = $this->resolvePurchasePrice($pid, $variantId, (float)($prices[$i] ?? 0));
+                $price = (float)($prices[$i] ?? 0);
                 if (!$pid || $qty <= 0 || $price < 0) continue;
 
                 $disc = (float)($itemDiscs[$i] ?? 0);
@@ -1313,8 +1313,7 @@ class PurchaseController extends Controller
         $brands = \App\Models\Brand::all();
 
         $users = \App\Models\User::orderBy('name')->get();
-        $canManagePrices = Auth::check() && Auth::user()->hasRole(['super admin', 'admin']);
-        return view('admin_panel.purchase.edit', compact('purchase', 'Vendor', 'Warehouse', 'Branch', 'vendorRemaining', 'isSuperAdmin', 'canManagePrices', 'bankAccounts', 'prefilledPayments', 'Products', 'branches', 'allWarehouses', 'warehouseStocks', 'categories', 'brands', 'users'));
+        return view('admin_panel.purchase.edit', compact('purchase', 'Vendor', 'Warehouse', 'Branch', 'vendorRemaining', 'isSuperAdmin', 'bankAccounts', 'prefilledPayments', 'Products', 'branches', 'allWarehouses', 'warehouseStocks', 'categories', 'brands', 'users'));
     }
 
 
@@ -1483,7 +1482,7 @@ class PurchaseController extends Controller
                     $pid = (int)($pid ?? 0);
                     $variantId = !empty($variantIds[$i]) ? (int)$variantIds[$i] : null;
                     $qty = (float)($qtys[$i] ?? 0);
-                    $price = $this->resolvePurchasePrice($pid, $variantId, (float)($prices[$i] ?? 0));
+                    $price = (float)($prices[$i] ?? 0);
                     if (!$pid || $qty <= 0 || $price < 0) continue;
 
                     // ✅ ERP STANDARD: Validate qty against received qty
@@ -3020,8 +3019,7 @@ class PurchaseController extends Controller
         $brands = \App\Models\Brand::all();
 
         $users = \App\Models\User::orderBy('name')->get();
-        $canManagePrices = Auth::check() && Auth::user()->hasRole(['super admin', 'admin']);
-        return view('admin_panel.purchase.add_local_purchase', compact('Vendor', 'Warehouse', 'Branch', 'nextInvoice', 'bankAccounts', 'isSuperAdmin', 'canManagePrices', 'currentBranch', 'Products', 'branches', 'allWarehouses', 'warehouseStocks', 'categories', 'brands', 'users'));
+        return view('admin_panel.purchase.add_local_purchase', compact('Vendor', 'Warehouse', 'Branch', 'nextInvoice', 'bankAccounts', 'isSuperAdmin', 'currentBranch', 'Products', 'branches', 'allWarehouses', 'warehouseStocks', 'categories', 'brands', 'users'));
     }
 
     /**

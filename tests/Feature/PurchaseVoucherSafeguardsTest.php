@@ -9,10 +9,12 @@ use App\Models\Branch;
 use App\Models\PaymentVoucher;
 use App\Models\Product;
 use App\Models\Purchase;
+use App\Models\PurchaseItem;
 use App\Models\User;
 use App\Models\Vendor;
 use App\Models\VendorLedger;
 use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -177,6 +179,57 @@ class PurchaseVoucherSafeguardsTest extends TestCase
         $badUpdate->assertSessionHasErrors('payment_account_id');
         $this->assertNotNull(PaymentVoucher::find($pv->id));
         $this->assertSame(1, AccountLedgerEntry::where('voucher_no', $pv->pvid)->count());
+    }
+
+    public function test_purchase_users_can_set_and_update_cost_price(): void
+    {
+        $role = Role::firstOrCreate(['name' => 'purchase cost editor test', 'guard_name' => 'web']);
+        $role->syncPermissions([
+            Permission::firstOrCreate(['name' => 'purchase.create', 'guard_name' => 'web']),
+            Permission::firstOrCreate(['name' => 'purchase.edit', 'guard_name' => 'web']),
+        ]);
+
+        $operator = User::create([
+            'name'      => 'Purchase Operator',
+            'email'     => 'purchase-operator@safeguards.local',
+            'password'  => bcrypt('password'),
+            'branch_id' => $this->branch->id,
+        ]);
+        $operator->assignRole($role);
+        $this->actingAs($operator);
+
+        $this->post('/Purchase/stote', [
+            'branch_id'      => $this->branch->id,
+            'vendor_id'      => $this->vendor->id,
+            'purchase_type'  => 'local',
+            'purchase_date'  => '2026-11-19',
+            'manual_invoice' => 'COST-EDIT-001',
+            'product_id'     => [$this->product->id],
+            'qty'            => [1],
+            'price'          => [1800],
+            'unit'           => ['PIECES'],
+            'payment_type'   => 'pay_later',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $purchase = Purchase::firstOrFail();
+        $item = PurchaseItem::where('purchase_id', $purchase->id)->firstOrFail();
+        $this->assertEqualsWithDelta(1800.0, (float)$item->price, 0.01);
+
+        $this->put("/purchase/{$purchase->id}", [
+            'branch_id'         => $this->branch->id,
+            'vendor_id'         => $this->vendor->id,
+            'purchase_date'     => '2026-11-19',
+            'manual_invoice'    => 'COST-EDIT-001',
+            'product_id'        => [$this->product->id],
+            'qty'               => [1],
+            'price'             => [1600],
+            'unit'              => ['PIECES'],
+            'line_warehouse_id' => [0],
+            'payment_type'      => 'pay_later',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $item = PurchaseItem::where('purchase_id', $purchase->id)->firstOrFail();
+        $this->assertEqualsWithDelta(1600.0, (float)$item->price, 0.01);
     }
 
     public function test_void_and_unvoid_purchase_payment_voucher_syncs_purchase_paid_and_due_amounts(): void

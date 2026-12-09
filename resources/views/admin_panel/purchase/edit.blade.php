@@ -947,7 +947,7 @@
                                         </td>
 
                                         <td class="col-price-p">
-                                            <input type="number" step="0.01" min="0" name="price[]" class="form-control price-input text-end fw-bold {{ !($canManagePrices ?? false) ? 'input-readonly' : '' }}" value="{{ $item->price }}" required placeholder="0.00" style="font-size: 0.85rem;" {{ !($canManagePrices ?? false) ? 'readonly' : '' }}>
+                                            <input type="number" step="0.01" min="0" name="price[]" class="form-control price-input text-end fw-bold" value="{{ $item->price }}" required placeholder="0.00" style="font-size: 0.85rem;">
                                         </td>
 
                                         <td class="col-disc">

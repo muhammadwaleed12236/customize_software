@@ -102,6 +102,10 @@
         margin-bottom: 10px;
     }
 
+    .mobile-stock-totals {
+        display: none;
+    }
+
     /* Mobile Responsive Optimizations (< 768px) */
     @media (max-width: 768px) {
         .rpt-wrapper {
@@ -208,9 +212,44 @@
             -webkit-overflow-scrolling: touch;
         }
 
+        #stockTable tfoot {
+            display: none;
+        }
+
+        .mobile-stock-totals {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        .mobile-stock-total {
+            min-width: 0;
+            padding: 9px 10px;
+            background: #f8fafc;
+            border: 1px solid var(--coa-border);
+            border-radius: 6px;
+        }
+
+        .mobile-stock-total-label {
+            display: block;
+            margin-bottom: 3px;
+            color: #64748b;
+            font-size: 9px;
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+
+        .mobile-stock-total-value {
+            display: block;
+            overflow-wrap: anywhere;
+            color: var(--coa-navy-dark);
+            font-size: 11px;
+            font-weight: 700;
+        }
+
         #stockTable {
             font-size: 11px !important;
-            white-space: nowrap;
         }
 
         #stockTable th {
@@ -221,24 +260,6 @@
         #stockTable td {
             padding: 8px 6px !important;
             vertical-align: middle;
-        }
-
-        /* Sticky Item Code Column for Mobile Horizontal Scroll */
-        #stockTable th:nth-child(2),
-        #stockTable td:nth-child(2) {
-            position: sticky;
-            left: 0;
-            z-index: 2;
-            box-shadow: 2px 0 5px rgba(0,0,0,0.06);
-        }
-
-        #stockTable td:nth-child(2) {
-            background-color: #f8fafc !important;
-        }
-
-        #stockTable th:nth-child(2) {
-            background-color: #0f1f38 !important;
-            z-index: 3;
         }
 
         .warehouse-btn {
@@ -502,9 +523,9 @@
                         <i class="fas fa-exclamation-triangle me-1"></i> One or more products have <strong>Negative Stock</strong> due to force sales. Please review and restock.
                     </div>
 
-                    {{-- Swipe hint indicator for mobile touch users --}}
+                    {{-- Mobile detail hint --}}
                     <div class="swipe-hint-bar">
-                        <span><i class="fas fa-arrows-alt-h text-primary me-1"></i> <strong>Swipe left/right</strong> to view full 13 columns</span>
+                        <span><i class="fas fa-list text-primary me-1"></i> <strong>All columns</strong> appear under each item on mobile</span>
                         <span class="badge bg-secondary text-white">پوری تفصیل</span>
                     </div>
 
@@ -546,6 +567,41 @@
                                 </tr>
                             </tfoot>
                         </table>
+                    </div>
+
+                    <div class="mobile-stock-totals" aria-label="Stock summary">
+                        <div class="mobile-stock-total">
+                            <span class="mobile-stock-total-label">Opening</span>
+                            <span class="mobile-stock-total-value" id="mobileFootOpening">0.00</span>
+                        </div>
+                        <div class="mobile-stock-total">
+                            <span class="mobile-stock-total-label">Purchased</span>
+                            <span class="mobile-stock-total-value" id="mobileFootPurchased">0.00</span>
+                        </div>
+                        <div class="mobile-stock-total">
+                            <span class="mobile-stock-total-label">Purchase Value</span>
+                            <span class="mobile-stock-total-value" id="mobileFootPurchAmount">Rs. 0.00</span>
+                        </div>
+                        <div class="mobile-stock-total">
+                            <span class="mobile-stock-total-label">Delivered</span>
+                            <span class="mobile-stock-total-value" id="mobileFootDelivered">0.00</span>
+                        </div>
+                        <div class="mobile-stock-total">
+                            <span class="mobile-stock-total-label">Delivered Value</span>
+                            <span class="mobile-stock-total-value" id="mobileFootDeliveredAmount">Rs. 0.00</span>
+                        </div>
+                        <div class="mobile-stock-total">
+                            <span class="mobile-stock-total-label">Reserved</span>
+                            <span class="mobile-stock-total-value" id="mobileFootReserved">0.00</span>
+                        </div>
+                        <div class="mobile-stock-total">
+                            <span class="mobile-stock-total-label">Balance</span>
+                            <span class="mobile-stock-total-value" id="mobileFootBalance">0.00</span>
+                        </div>
+                        <div class="mobile-stock-total">
+                            <span class="mobile-stock-total-label">Stock Value</span>
+                            <span class="mobile-stock-total-value" id="mobileGrandStockValue">Rs. 0.00</span>
+                        </div>
                     </div>
 
                 </div>
@@ -695,6 +751,17 @@ $(document).ready(function() {
     var warehouseDataStore = {}; // ✅ Global storage for warehouse data
     var stockTable = null;
 
+    function syncMobileTotals() {
+        $('#mobileFootOpening').text($('#footOpening').text());
+        $('#mobileFootPurchased').text($('#footPurchased').text());
+        $('#mobileFootPurchAmount').text($('#footPurchAmount').text());
+        $('#mobileFootDelivered').text($('#footDelivered').text());
+        $('#mobileFootDeliveredAmount').text($('#footDeliveredAmount').text());
+        $('#mobileFootReserved').text($('#footReserved').text());
+        $('#mobileFootBalance').text($('#footBalance').text());
+        $('#mobileGrandStockValue').text($('#grandStockValue').text());
+    }
+
     function renderRows(rows, grandTotal) {
         // Destroy existing DataTable instance cleanly
         if ($.fn.DataTable.isDataTable('#stockTable')) {
@@ -715,6 +782,7 @@ $(document).ready(function() {
             $('#footReserved').text('0.00');
             $('#footBalance').text('0.00');
             $('#grandStockValue').text('0.00').removeClass('text-danger');
+            syncMobileTotals();
 
             $('#kpiTotalBalance').text('0.00');
             $('#kpiTotalDelivered').text('0.00');
@@ -726,10 +794,18 @@ $(document).ready(function() {
                 searching: true,
                 info: true,
                 ordering: true,
+                responsive: {
+                    details: {
+                        display: $.fn.dataTable.Responsive.display.childRowImmediate
+                    }
+                },
                 language: {
                     emptyTable: "No stock data found for selected criteria in this branch."
                 },
                 columnDefs: [
+                    { responsivePriority: 1, targets: 0 },
+                    { responsivePriority: 2, targets: 1 },
+                    { responsivePriority: 3, targets: 2 },
                     { orderable: false, targets: -1 }
                 ]
             });
@@ -861,6 +937,7 @@ $(document).ready(function() {
         let grandTotalVal = parseFloat(grandTotal);
         let grandTotalEl  = $('#grandStockValue');
         grandTotalEl.text('Rs. ' + grandTotalVal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}));
+        syncMobileTotals();
         if (hasNegativeStock) {
             grandTotalEl.addClass('text-danger');
         } else {
@@ -880,7 +957,15 @@ $(document).ready(function() {
             searching: true,
             info: true,
             ordering: true,
+            responsive: {
+                details: {
+                    display: $.fn.dataTable.Responsive.display.childRowImmediate
+                }
+            },
             columnDefs: [
+                { responsivePriority: 1, targets: 0 },
+                { responsivePriority: 2, targets: 1 },
+                { responsivePriority: 3, targets: 2 },
                 { orderable: false, targets: -1 } // Disable sorting on action column
             ]
         });
