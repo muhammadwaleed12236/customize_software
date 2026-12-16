@@ -522,6 +522,13 @@
         if ($('#customerType').val() === 'cash') {
             $('#creditFieldsContainer').hide();
         }
+        if ($.fn.select2) {
+            $('.select2').select2({
+                width: '100%',
+                placeholder: '-- Select Reference --',
+                allowClear: true
+            });
+        }
     });
 </script>
 @endsection

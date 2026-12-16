@@ -340,6 +340,14 @@
                     $('#credit_limit').val('');
                 }
             });
+            // Initialize Select2 for searchable Reference dropdown
+            if ($.fn.select2) {
+                $('.select2').select2({
+                    width: '100%',
+                    placeholder: '-- Select Reference --',
+                    allowClear: true
+                });
+            }
         });
     </script>
 @endsection
