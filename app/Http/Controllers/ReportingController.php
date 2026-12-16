@@ -1555,7 +1555,7 @@ class ReportingController extends Controller
             ->leftJoin('products', 'products.id', '=', 'purchase_items.product_id')
             ->where('purchases.vendor_id', $vendorId)
             ->whereNull('purchases.deleted_at')
-            ->whereBetween(DB::raw('DATE(purchases.created_at)'), [$start, $end]);
+            ->whereBetween(DB::raw('COALESCE(purchases.purchase_date, DATE(purchases.created_at))'), [$start, $end]);
 
         if ($branchId) {
             $purchasesQuery->where('purchases.branch_id', $branchId);
@@ -1569,7 +1569,7 @@ class ReportingController extends Controller
                 DB::raw('COALESCE(purchases.net_amount, 0) as total_net'),
                 'purchases.discount    as additional_discount',
                 'purchases.extra_cost  as extra_charges',
-                'purchases.created_at  as txn_date',
+                DB::raw('COALESCE(purchases.purchase_date, DATE(purchases.created_at)) as txn_date'),
                 'products.item_name    as item_name',
                 'products.item_name_urdu as item_name_urdu',
                 'purchase_items.qty    as qty',
@@ -1577,7 +1577,7 @@ class ReportingController extends Controller
                 'purchase_items.price   as rate',
                 'purchase_items.line_total as line_amount'
             )
-            ->orderBy('purchases.created_at', 'asc')
+            ->orderByRaw('COALESCE(purchases.purchase_date, DATE(purchases.created_at)) asc')
             ->orderBy('purchases.id', 'asc')
             ->get();
 
@@ -4064,7 +4064,7 @@ class ReportingController extends Controller
             ->join('purchases', 'purchase_items.purchase_id', '=', 'purchases.id')
             ->where('purchase_items.product_id', $productId)
             ->whereNull('purchases.deleted_at')
-            ->where('purchases.created_at', '<', $startDt);
+            ->whereRaw('COALESCE(purchases.purchase_date, DATE(purchases.created_at)) < ?', [date('Y-m-d', strtotime($startDt))]);
         if ($variantId) {
             $purBeforeQuery->where('purchase_items.variant_id', $variantId);
         }
@@ -4334,7 +4334,7 @@ class ReportingController extends Controller
             ->leftJoin('product_variants as pv', 'purchase_items.variant_id', '=', 'pv.id')
             ->where('purchase_items.product_id', $productId)
             ->whereNull('purchases.deleted_at')
-            ->whereBetween('purchases.created_at', [$startDt, $endDt]);
+            ->whereBetween(DB::raw('COALESCE(purchases.purchase_date, DATE(purchases.created_at))'), [date('Y-m-d', strtotime($startDt)), date('Y-m-d', strtotime($endDt))]);
         if ($variantId) {
             $purRangeQuery->where('purchase_items.variant_id', $variantId);
         }
@@ -4348,7 +4348,7 @@ class ReportingController extends Controller
             });
         }
         $purRangeQuery->select(
-            'purchases.created_at',
+            DB::raw('COALESCE(purchases.purchase_date, DATE(purchases.created_at)) as created_at'),
             'purchases.invoice_no',
             'purchases.vendor_name',
             'vendors.name as vendor_db_name',
