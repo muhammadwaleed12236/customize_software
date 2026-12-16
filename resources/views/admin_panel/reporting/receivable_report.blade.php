@@ -498,6 +498,7 @@
                             <th style="width:20%;">Customer Name</th>
                             <th style="width:10%;">Branch</th>
                             <th style="width:5%;">Zone</th>
+                            <th style="width:8%;">Reference</th>
                             <th class="text-end" style="width:12%;">Opening Bal</th>
                             <th class="text-end" style="width:12%;">Sales / Debit</th>
                             <th class="text-end" style="width:12%;">Received</th>
@@ -772,6 +773,7 @@ function renderFormalPrintDoc(data) {
                 </td>
                 <td style="font-size:8.5pt; color:#334155; word-break:break-word; padding:5px 2px;">${r.branch_name || '—'}</td>
                 <td style="font-size:8.5pt; color:#334155; word-break:break-word; padding:5px 2px;">${r.zone || '—'}</td>
+                <td style="font-size:8.5pt; color:#334155; word-break:break-word; padding:5px 2px;">${r.reference_name || '—'}</td>
                 <td class="text-end num-cell" style="padding:5px 3px;">${obStr}</td>
                 <td class="text-end num-cell" style="padding:5px 3px;">${drStr}</td>
                 <td class="text-end num-cell" style="padding:5px 3px;">${crStr}</td>
