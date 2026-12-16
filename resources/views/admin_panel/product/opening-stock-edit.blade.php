@@ -933,6 +933,19 @@
                                             <input type="number" class="alloc-qty-input text-end" step="0.01" min="0" placeholder="0.00" value="{{ $displayQty > 0 ? (float)$displayQty : '' }}" oninput="handleQtyInput(this)">
                                             <span class="tbl-addon">{{ $product->unit?->name ?? 'Carton' }}</span>
                                         </div>
+                                        @php
+                                            $origOpening = \Illuminate\Support\Facades\DB::table('stock_movements')
+                                                ->where('product_id', $product->id)
+                                                ->where('type', 'opening')
+                                                ->when($alloc->warehouse_id, fn($q) => $q->where('warehouse_id', $alloc->warehouse_id), fn($q) => $q->whereNull('warehouse_id'))
+                                                ->sum('qty');
+                                            $origOpeningDisplay = ($ppp > 1) ? ($origOpening / $ppp) : $origOpening;
+                                        @endphp
+                                        @if($origOpeningDisplay > 0)
+                                            <div class="small text-primary mt-1" style="font-size: 11px; font-weight: 600;">
+                                                Original Opening: {{ number_format($origOpeningDisplay, 2) }}
+                                            </div>
+                                        @endif
                                         @if($product->isSerial())
                                             <div class="mt-1">
                                                 <button type="button" class="btn-open-serials {{ ($enteredCount === $intQty && $intQty > 0) ? 'serials-completed' : '' }}" onclick="triggerSerialModalForLine(this)" style="{{ $intQty > 0 ? 'display:inline-flex;' : 'display:none;' }}" title="Add or View Serial Numbers">
