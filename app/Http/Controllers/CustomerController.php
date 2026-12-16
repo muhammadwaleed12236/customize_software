@@ -256,7 +256,8 @@ class CustomerController extends Controller
             $latestId = $prefix . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
         }
 
-        return view('admin_panel.customers.create', compact('latestId'));
+        $salesOfficers = \App\Models\SalesOfficer::orderBy('name')->get();
+        return view('admin_panel.customers.create', compact('latestId', 'salesOfficers'));
     }
 
     public function getNextCustomerId(Request $request)
@@ -323,6 +324,7 @@ class CustomerController extends Controller
 
         $data = $request->validate([
             'branch_id'        => 'required|exists:branches,id',
+            'sales_officer_id' => 'nullable|exists:sales_officers,id',
             'customer_id'      => 'required|unique:customers,customer_id',
             'customer_name'      => 'nullable',
             'customer_name_ur'   => 'nullable',
@@ -383,7 +385,8 @@ class CustomerController extends Controller
     {
         $customer = Customer::with(['openingBalanceHistories.user', 'branch'])->findOrFail($id);
         $branches = \App\Models\Branch::all();
-        return view('admin_panel.customers.edit', compact('customer', 'branches'));
+        $salesOfficers = \App\Models\SalesOfficer::orderBy('name')->get();
+        return view('admin_panel.customers.edit', compact('customer', 'branches', 'salesOfficers'));
     }
 
     public function update(Request $request, $id)
@@ -393,6 +396,7 @@ class CustomerController extends Controller
         // Validate the input
         $data = $request->validate([
             'branch_id'            => 'nullable|integer',
+            'sales_officer_id'     => 'nullable|exists:sales_officers,id',
             'customer_name'        => 'nullable|string',
             'customer_name_ur'     => 'nullable|string',
             'customer_type'        => 'nullable|string',

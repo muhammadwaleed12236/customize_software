@@ -201,6 +201,18 @@
                                         <label class="form-label-sm">NTN / CNIC No:</label>
                                         <input type="text" class="form-control form-control-sm" name="cnic" value="{{ old('cnic') }}" placeholder="CNIC or NTN">
                                     </div>
+
+                                    <div class="col-12">
+                                        <label class="form-label-sm">Reference / Sales Officer:</label>
+                                        <select class="form-select form-select-sm select2" name="sales_officer_id">
+                                            <option value="">-- Select Reference --</option>
+                                            @foreach($salesOfficers ?? [] as $officer)
+                                                <option value="{{ $officer->id }}" {{ old('sales_officer_id') == $officer->id ? 'selected' : '' }}>
+                                                    {{ $officer->name }}
+                                                </option>
+                                            @endforeach
+                                        </select>
+                                    </div>
                                 </div>
                             </div>
 

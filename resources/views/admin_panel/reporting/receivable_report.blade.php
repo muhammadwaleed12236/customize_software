@@ -334,6 +334,16 @@
                             </select>
                         </div>
 
+                        <div class="col-md-2">
+                            <label class="f-label">Reference / Salesman</label>
+                            <select id="sales_officer_id" class="form-control form-control-sm select2">
+                                <option value="all">-- All References --</option>
+                                @foreach($salesOfficers ?? [] as $officer)
+                                    <option value="{{ $officer->id }}">{{ $officer->name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
                         <div class="col-md-{{ $isSuper ? '3' : '3' }}">
                             <label class="f-label">Customer</label>
                             <select id="customer_id" class="form-control form-control-sm select2">
@@ -448,6 +458,7 @@
                                     <th>Customer Name</th>
                                     <th style="width:120px;">Branch</th>
                                     <th style="width:110px;">Zone</th>
+                                    <th style="width:120px;">Reference</th>
                                     <th class="text-end" style="width:130px;">Opening Bal</th>
                                     <th class="text-end" style="width:130px;">Sales / Debit</th>
                                     <th class="text-end" style="width:130px;">RECEIVED</th>
@@ -575,6 +586,10 @@ function loadReport() {
     if (zoneEl && zoneEl.value && zoneEl.value !== 'all') {
         params.append('zone', zoneEl.value);
     }
+    const soEl = document.getElementById('sales_officer_id');
+    if (soEl && soEl.value && soEl.value !== 'all') {
+        params.append('sales_officer_id', soEl.value);
+    }
     const custEl = document.getElementById('customer_id');
     if (custEl && custEl.value && custEl.value !== 'all') {
         params.append('customer_id', custEl.value);
@@ -672,6 +687,7 @@ function renderTable(data) {
             </td>
             <td style="font-size:11.5px;color:#475569;">${r.branch_name}</td>
             <td style="font-size:11.5px;color:#475569;">${r.zone}</td>
+            <td style="font-size:11.5px;color:#475569;">${r.reference_name || '—'}</td>
             <td class="text-end" style="font-family:monospace;">${obFmt}</td>
             <td class="text-end" style="font-family:monospace;">${drFmt}</td>
             <td class="text-end" style="font-family:monospace;">${crFmt}</td>

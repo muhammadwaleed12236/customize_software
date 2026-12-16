@@ -6166,11 +6166,17 @@ class ReportingController extends Controller
             ->orderBy('customer_name')
             ->get();
 
+        $salesOfficers = SalesOfficer::query()
+            ->when($defaultBranchId, fn($q) => $q->where('branch_id', $defaultBranchId))
+            ->orderBy('name')
+            ->get();
+
         return view('admin_panel.reporting.receivable_report', compact(
             'branches',
             'isSuper',
             'zones',
             'customers',
+            'salesOfficers',
             'defaultBranchId'
         ));
     }
@@ -6193,8 +6199,9 @@ class ReportingController extends Controller
             $branchId = $user->branch_id ? (int)$user->branch_id : null;
         }
 
-        $zone        = ($request->filled('zone') && $request->zone !== 'all') ? $request->zone : null;
-        $customerId  = ($request->filled('customer_id') && $request->customer_id !== 'all') ? (int)$request->customer_id : null;
+        $zone           = ($request->filled('zone') && $request->zone !== 'all') ? $request->zone : null;
+        $customerId     = ($request->filled('customer_id') && $request->customer_id !== 'all') ? (int)$request->customer_id : null;
+        $salesOfficerId = ($request->filled('sales_officer_id') && $request->sales_officer_id !== 'all') ? (int)$request->sales_officer_id : null;
         $balanceType = $request->input('balance_type', 'all');
         $dateFrom    = $request->input('date_from');
         $dateTo      = $request->input('date_to') ?: date('Y-m-d');
@@ -6205,12 +6212,14 @@ class ReportingController extends Controller
         // ── Build Customer List ──────────────────────────────────────────
         $customerQuery = DB::table('customers as c')
             ->leftJoin('branches as b', 'b.id', '=', 'c.branch_id')
+            ->leftJoin('sales_officers as so', 'so.id', '=', 'c.sales_officer_id')
             ->select(
                 'c.id', 'c.branch_id', 'c.customer_id as code',
                 'c.customer_name', 'c.customer_name_ur', 'c.contact_person',
                 'c.mobile', 'c.zone', 'c.credit_limit', 'c.no_credit_limit',
                 'c.opening_balance as initial_ob', 'c.status',
-                'b.name as branch_name'
+                'b.name as branch_name',
+                'so.name as reference_name'
             );
 
         if ($branchId) {
@@ -6221,6 +6230,9 @@ class ReportingController extends Controller
         }
         if ($customerId) {
             $customerQuery->where('c.id', $customerId);
+        }
+        if ($salesOfficerId) {
+            $customerQuery->where('c.sales_officer_id', $salesOfficerId);
         }
 
         $rawRows = $customerQuery->orderBy('c.customer_name')->get();
@@ -6569,6 +6581,7 @@ class ReportingController extends Controller
                 'whatsapp_phone'      => $cleanPhone,
                 'zone'                => $r->zone ?: '—',
                 'branch_name'         => $r->branch_name ?: '—',
+                'reference_name'      => $r->reference_name ?: '—',
                 'credit_limit'        => $creditLimit,
                 'no_credit_limit'     => !empty($r->no_credit_limit),
                 'opening_balance'     => $openingBalance,
