@@ -937,7 +937,6 @@
                                             $origOpening = \Illuminate\Support\Facades\DB::table('stock_movements')
                                                 ->where('product_id', $product->id)
                                                 ->where('type', 'opening')
-                                                ->when($alloc->warehouse_id, fn($q) => $q->where('warehouse_id', $alloc->warehouse_id), fn($q) => $q->whereNull('warehouse_id'))
                                                 ->sum('qty');
                                             $origOpeningDisplay = ($ppp > 1) ? ($origOpening / $ppp) : $origOpening;
                                         @endphp
