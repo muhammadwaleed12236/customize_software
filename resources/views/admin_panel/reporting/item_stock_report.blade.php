@@ -424,17 +424,6 @@
                             </select>
                         </div>
 
-                        {{-- Warehouse Selector --}}
-                        <div class="col-md-2">
-                            <label class="f-label">Warehouse</label>
-                            <select name="warehouse_id" id="warehouse_id" class="form-control form-control-sm" style="height: 38px; border-radius: 6px; border: 1.5px solid #cbd5e1;">
-                                <option value="all">-- All Warehouses --</option>
-                                @foreach($warehouses ?? [] as $wh)
-                                    <option value="{{ $wh->id }}">{{ $wh->warehouse_name }}</option>
-                                @endforeach
-                            </select>
-                        </div>
-
                         <div class="col-md-2">
                             <button type="button" id="btnSearch" class="btn btn-sm btn-primary w-100 font-weight-bold" style="height: 38px; border-radius: 6px; background: var(--coa-navy); border-color: var(--coa-navy);">
                                 <i class="fas fa-search mr-1"></i> Search Stock
@@ -462,17 +451,6 @@
                                     @else
                                         <option value="{{ $prod->id }}">{{ $prod->item_code }} - {{ $prod->item_name }}</option>
                                     @endif
-                                @endforeach
-                            </select>
-                        </div>
-
-                        {{-- Warehouse Selector --}}
-                        <div class="col-md-2">
-                            <label class="f-label">Warehouse</label>
-                            <select name="warehouse_id" id="warehouse_id" class="form-control form-control-sm" style="height: 38px; border-radius: 6px; border: 1.5px solid #cbd5e1;">
-                                <option value="all">-- All Warehouses --</option>
-                                @foreach($warehouses ?? [] as $wh)
-                                    <option value="{{ $wh->id }}">{{ $wh->warehouse_name }}</option>
                                 @endforeach
                             </select>
                         </div>
