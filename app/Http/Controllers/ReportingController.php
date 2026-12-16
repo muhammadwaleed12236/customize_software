@@ -2378,6 +2378,7 @@ class ReportingController extends Controller
                     $vReservedQty = floatval($variantReservedQtyMap[$vKey] ?? 0);
 
                     $vWarehouseBreakdown = $vWsQuery->with('warehouse')
+                        ->when($warehouseId, fn($q) => $q->where('warehouse_id', $warehouseId))
                         ->select('warehouse_id', 'quantity')
                         ->get()
                         ->filter(fn($s) => floatval($s->quantity) > 0)
@@ -2475,6 +2476,7 @@ class ReportingController extends Controller
                 $wbQuery->where('branch_id', $allowedBranchId);
             }
             $warehouseBreakdown = $wbQuery->with('warehouse')
+                ->when($warehouseId, fn($q) => $q->where('warehouse_id', $warehouseId))
                 ->select('warehouse_id', 'quantity')
                 ->get()
                 ->filter(fn($s) => floatval($s->quantity) > 0)
