@@ -15,6 +15,7 @@ class StockTransfer extends Model
         'to_branch_id',
         'to_shop',
         'product_id',
+        'variant_id',
         'quantity',
         'transfer_date',
         'remarks',
@@ -41,6 +42,10 @@ class StockTransfer extends Model
 
     public function product() {
         return $this->belongsTo(Product::class);
+    }
+
+    public function variant() {
+        return $this->belongsTo(ProductVariant::class, 'variant_id');
     }
 
     public function fromBranch() {

@@ -304,6 +304,9 @@
                                         <!-- Product -->
                                         <td style="padding: 12px 14px; vertical-align: middle;">
                                             <strong style="color: #0f172a;">{{ $transfer->product->item_name }}</strong>
+                                            @if($transfer->variant)
+                                                <span class="badge badge-info ml-1" style="font-size: 10px;">{{ $transfer->variant->color ?: $transfer->variant->variant_name }}</span>
+                                            @endif
                                             <small class="text-muted d-block" style="font-family: monospace; font-size: 11px;">Code: {{ $transfer->product->item_code }}</small>
                                         </td>
                                         
@@ -329,6 +332,9 @@
                                                     title="View Details" style="font-size: 11px; border-radius: 4px;">
                                                 <i class="fas fa-info-circle mr-1"></i> Details
                                             </button>
+                                            <a href="{{ route('stock_transfers.edit', $transfer->id) }}" class="btn btn-sm btn-warning ml-1" style="font-size: 11px; border-radius: 4px;" title="Edit Transfer">
+                                                <i class="fas fa-edit mr-1"></i> Edit
+                                            </a>
 
                                             <!-- Modal for Transfer Details -->
                                             <div class="modal fade" id="transferModal{{ $transfer->id }}" tabindex="-1" aria-hidden="true" style="text-align: left;">
