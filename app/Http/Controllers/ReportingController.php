@@ -2144,10 +2144,13 @@ class ReportingController extends Controller
         // Fetch all products so user can filter by any product or view all
         $products = Product::with('variants')->orderBy('item_name')->get();
 
+        $warehouses = \App\Models\Warehouse::orderBy('warehouse_name')->get();
+
         return view('admin_panel.reporting.item_stock_report', [
             'products' => $products,
             'userBranches' => $userBranches,
             'selectedBranchId' => $selectedBranchId,
+            'warehouses' => $warehouses,
             'isSuperAdmin' => $user->hasRole('super admin')
         ]);
     }
@@ -2164,6 +2167,7 @@ class ReportingController extends Controller
     {
         $productIdRaw = $request->product_id;
         $requestedBranchId = $request->branch_id;
+        $warehouseId = ($request->filled('warehouse_id') && $request->warehouse_id !== 'all') ? (int)$request->warehouse_id : null;
 
         $productId = null;
         $variantId = null;

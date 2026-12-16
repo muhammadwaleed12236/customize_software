@@ -396,6 +396,17 @@
                             </select>
                         </div>
 
+                        {{-- Warehouse Selector --}}
+                        <div class="col-md-2">
+                            <label class="f-label">Warehouse</label>
+                            <select name="warehouse_id" id="warehouse_id" class="form-control form-control-sm" style="height: 38px; border-radius: 6px; border: 1.5px solid #cbd5e1;">
+                                <option value="all">-- All Warehouses --</option>
+                                @foreach($warehouses ?? [] as $wh)
+                                    <option value="{{ $wh->id }}">{{ $wh->warehouse_name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
                         <div class="col-md-4">
                             <label class="f-label">Product</label>
                             <select name="product_id" id="product_id" class="form-control form-control-sm select2">
@@ -409,6 +420,17 @@
                                     @else
                                         <option value="{{ $prod->id }}">{{ $prod->item_code }} - {{ $prod->item_name }}</option>
                                     @endif
+                                @endforeach
+                            </select>
+                        </div>
+
+                        {{-- Warehouse Selector --}}
+                        <div class="col-md-2">
+                            <label class="f-label">Warehouse</label>
+                            <select name="warehouse_id" id="warehouse_id" class="form-control form-control-sm" style="height: 38px; border-radius: 6px; border: 1.5px solid #cbd5e1;">
+                                <option value="all">-- All Warehouses --</option>
+                                @foreach($warehouses ?? [] as $wh)
+                                    <option value="{{ $wh->id }}">{{ $wh->warehouse_name }}</option>
                                 @endforeach
                             </select>
                         </div>
@@ -440,6 +462,17 @@
                                     @else
                                         <option value="{{ $prod->id }}">{{ $prod->item_code }} - {{ $prod->item_name }}</option>
                                     @endif
+                                @endforeach
+                            </select>
+                        </div>
+
+                        {{-- Warehouse Selector --}}
+                        <div class="col-md-2">
+                            <label class="f-label">Warehouse</label>
+                            <select name="warehouse_id" id="warehouse_id" class="form-control form-control-sm" style="height: 38px; border-radius: 6px; border: 1.5px solid #cbd5e1;">
+                                <option value="all">-- All Warehouses --</option>
+                                @foreach($warehouses ?? [] as $wh)
+                                    <option value="{{ $wh->id }}">{{ $wh->warehouse_name }}</option>
                                 @endforeach
                             </select>
                         </div>
@@ -1092,7 +1125,8 @@ $(document).ready(function() {
             data: { 
                 _token: "{{ csrf_token() }}", 
                 product_id: productId,
-                branch_id: branchId
+                branch_id: branchId,
+                warehouse_id: $('#warehouse_id').val() || 'all'
             },
             success: function(response) {
                 $('#loader').hide();
