@@ -2194,6 +2194,9 @@ public function search(Request $request)
             if (!Auth::user()->hasRole('super admin')) {
                 $branchId = (int) (Auth::user()->branch_id ?? 0);
                 $query->where('branch_id', $branchId);
+                if (!Auth::user()->can('sale.view.all')) {
+                    $query->where('created_by', Auth::id());
+                }
             } elseif (request()->filled('branch_id') && request('branch_id') !== 'all') {
                 $query->where('branch_id', (int) request('branch_id'));
             }
@@ -2244,6 +2247,9 @@ public function finddc($invoice)
             if (!Auth::user()->hasRole('super admin')) {
                 $branchId = (int) (Auth::user()->branch_id ?? 0);
                 $query->where('branch_id', $branchId);
+                if (!Auth::user()->can('sale.view.all')) {
+                    $query->where('created_by', Auth::id());
+                }
             } elseif (request()->filled('branch_id') && request('branch_id') !== 'all') {
                 $query->where('branch_id', (int) request('branch_id'));
             }
