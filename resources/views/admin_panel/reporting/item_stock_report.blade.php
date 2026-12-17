@@ -778,6 +778,9 @@ $(document).ready(function() {
     if ($.fn.select2) {
         $('#product_id, #warehouse_id').select2({ width: '100%' });
     }
+    $('#product_id, #warehouse_id, #has_stock').on('change', function() {
+        $('#btnSearch').click();
+    });
     var warehouseDataStore = {}; // ✅ Global storage for warehouse data
     var stockTable = null;
 
