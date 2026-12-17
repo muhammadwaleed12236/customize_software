@@ -101,16 +101,17 @@
 @section('js')
 <script>
     $(document).ready(function () {
+        const productVariantsMap = @json($products->mapWithKeys(fn($p) => [$p->id => $p->variants->map(fn($v) => ['id' => $v->id, 'label' => $v->color ?: ($v->variant_name ?: ('Variant #' . $v->id))])]));
         if ($.fn.select2) {
             $('.select2').select2({ width: '100%' });
         }
         $('#edit_product_id').on('change', function () {
-            const variants = $(this).find(':selected').data('variants') || [];
+            const pid = $(this).val();
+            const variants = productVariantsMap[pid] || [];
             const $vSelect = $('#edit_variant_id');
             $vSelect.empty().append('<option value="">-- No Variant (Standard) --</option>');
             variants.forEach(function (v) {
-                const label = v.color || v.variant_name || ('Variant #' + v.id);
-                $vSelect.append(`<option value="${v.id}">${label}</option>`);
+                $vSelect.append(`<option value="${v.id}">${v.label}</option>`);
             });
         });
     });
