@@ -2559,6 +2559,7 @@ class ReportingController extends Controller
                 'piece_per_pack'     => (float)($product->piece_per_pack ?? 1),
                 'pack_type'          => $product->pack_type ?? 'Standard',
                 'initial_stock'      => $openingStock,
+                'opening_value'      => round($openingStock * $wholesalePrice, 2),
                 'purchased'          => $purchased,
                 'purchase_amount'    => $purchaseAmount,
                 'sold'               => $sold,

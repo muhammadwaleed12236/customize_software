@@ -563,6 +563,7 @@
                                     <th>Item Name</th>
                                     <th class="text-end" style="width: 6%;">Opening</th>
                                     <th class="text-end" style="width: 6%;">Purchased</th>
+                                    <th class="text-end" style="width: 8%;">Open. Value</th>
                                     <th class="text-end" style="width: 8%;">Purch. Value</th>
                                     <th class="text-end" style="width: 8%; background: #064e3b !important;" title="Delivered / Dispatched Quantity (دیے کتنے)">Delivered (دیے)</th>
                                     <th class="text-end" style="width: 8%;">Delivered Value</th>
@@ -697,6 +698,7 @@
                             <th>Item Name</th>
                             <th style="text-align:right;">Opening</th>
                             <th style="text-align:right;">Purchased</th>
+                            <th style="text-align:right;">Open. Value</th>
                             <th style="text-align:right;">Purch. Value</th>
                             <th style="text-align:right;">Delivered</th>
                             <th style="text-align:right;">Delivered Value</th>
