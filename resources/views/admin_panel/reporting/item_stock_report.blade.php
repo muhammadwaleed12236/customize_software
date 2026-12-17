@@ -582,6 +582,7 @@
                                     <th colspan="3" class="text-end font-weight-bold" style="font-family: sans-serif;">Total Stock Summary:</th>
                                     <th class="text-end" id="footOpening">0.00</th>
                                     <th class="text-end" id="footPurchased">0.00</th>
+                                    <th class="text-end" id="footOpenValue">Rs. 0.00</th>
                                     <th class="text-end" id="footPurchAmount">Rs. 0.00</th>
                                     <th class="text-end text-success" id="footDelivered">0.00</th>
                                     <th class="text-end" id="footDeliveredAmount">Rs. 0.00</th>
