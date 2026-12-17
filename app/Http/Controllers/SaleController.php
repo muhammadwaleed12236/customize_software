@@ -1546,15 +1546,32 @@ class SaleController extends Controller
                         }
                     }
 
-                    CustomerLedger::create([
-                        'customer_id'      => $booking->customer_id,
-                        'admin_or_user_id' => auth()->id(),
-                        'opening_balance'  => $customerOpeningBalance,
-                        'previous_balance' => $previousBalance,
-                        'total_debit'      => $saleAmount,
-                        'total_credit'     => $totalReceipts,
-                        'closing_balance'  => $closingBalance,
-                    ]);
+                    if ($request->input('party_type') === 'vendor' && $request->filled('vendor_id')) {
+                        $vId = (int) $request->input('vendor_id');
+                        $lastVL = \App\Models\VendorLedger::where('vendor_id', $vId)->latest('id')->first();
+                        $vPrev = $lastVL ? (float) $lastVL->closing_balance : (float) (\App\Models\Vendor::find($vId)?->opening_balance ?? 0);
+                        $vClose = $vPrev - $saleAmount + $totalReceipts;
+                        \App\Models\VendorLedger::create([
+                            'vendor_id'        => $vId,
+                            'admin_or_user_id' => auth()->id(),
+                            'opening_balance'  => $vPrev,
+                            'previous_balance' => $vPrev,
+                            'debit'            => $saleAmount,
+                            'credit'           => $totalReceipts,
+                            'closing_balance'  => $vClose,
+                            'description'      => 'Sale to Vendor',
+                        ]);
+                    } else {
+                        CustomerLedger::create([
+                            'customer_id'      => $booking->customer_id,
+                            'admin_or_user_id' => auth()->id(),
+                            'opening_balance'  => $customerOpeningBalance,
+                            'previous_balance' => $previousBalance,
+                            'total_debit'      => $saleAmount,
+                            'total_credit'     => $totalReceipts,
+                            'closing_balance'  => $closingBalance,
+                        ]);
+                    }
                 }
 
                 // Process Sale Items, Partial Dispatch & Remaining Quantities
