@@ -1101,14 +1101,15 @@ $(document).ready(function() {
             type: "GET",
             data: { branch_id: selectedBranchId },
             success: function(html) {
-                // Extract product options from the new HTML
+                // Extract product & warehouse options from the new HTML
                 var newProductOptions = $(html).find('#product_id').html();
                 $('#product_id').html(newProductOptions);
-                if ($.fn.select2 && $('#product_id').hasClass('select2-hidden-accessible')) {
-                    $('#product_id').select2('destroy');
-                }
+                var newWarehouseOptions = $(html).find('#warehouse_id').html();
+                $('#warehouse_id').html(newWarehouseOptions);
                 if ($.fn.select2) {
-                    $('#product_id').select2();
+                    if ($('#product_id').hasClass('select2-hidden-accessible')) $('#product_id').select2('destroy');
+                    if ($('#warehouse_id').hasClass('select2-hidden-accessible')) $('#warehouse_id').select2('destroy');
+                    $('#product_id, #warehouse_id').select2({ width: '100%' });
                 }
                 
                 // Auto-fetch report with new branch
