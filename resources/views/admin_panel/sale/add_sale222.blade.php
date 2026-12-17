@@ -705,6 +705,10 @@
                             </div>
                         </div>
                         <div id="customerInputWrapper" class="input-group input-group-sm shadow-xs rounded">
+                            <select name="party_type" id="partyTypeSelect" class="form-select form-select-sm fw-bold bg-light" style="max-width: 105px;">
+                                <option value="customer" selected>Customer</option>
+                                <option value="vendor">Vendor</option>
+                            </select>
                             <div id="customerSelectBoxContainer" class="flex-grow-1" style="min-width: 0;">
                                 <select class="form-select" id="customerSelect" name="customer_select" style="width:100%">
                                     <option value="">Select or search customer...</option>
@@ -719,6 +723,14 @@
                                             </option>
                                         @endforeach
                                     @endif
+                                </select>
+                            </div>
+                            <div id="vendorSelectBoxContainer" class="flex-grow-1 d-none" style="min-width: 0;">
+                                <select class="form-select select2" id="vendorSelect" name="vendor_id" style="width:100%">
+                                    <option value="">Select or search vendor...</option>
+                                    @foreach(\App\Models\Vendor::orderBy('name')->get() as $v)
+                                        <option value="{{ $v->id }}">{{ $v->name }}</option>
+                                    @endforeach
                                 </select>
                             </div>
                             <input type="text" class="form-control fw-bold d-none" name="walkin_name" id="walkinNameInput" value="Walk-in Customer" placeholder="Enter Walk-in Name...">
@@ -4196,6 +4208,19 @@
             $(document).on('click', '.btn-manage-serials', function() {
                 let $r = $(this).closest('tr');
                 openSerialModalForRow($r);
+            });
+            // Toggle Customer vs Vendor party type
+            $('#partyTypeSelect').on('change', function() {
+                if ($(this).val() === 'vendor') {
+                    $('#customerSelectBoxContainer, #btnWalkinToggle, #walkinNameInput').addClass('d-none');
+                    $('#vendorSelectBoxContainer').removeClass('d-none');
+                    if ($.fn.select2 && !$('#vendorSelect').hasClass('select2-hidden-accessible')) {
+                        $('#vendorSelect').select2({ width: '100%', placeholder: 'Select or search vendor...' });
+                    }
+                } else {
+                    $('#vendorSelectBoxContainer').addClass('d-none');
+                    $('#customerSelectBoxContainer, #btnWalkinToggle').removeClass('d-none');
+                }
             });
         });
     </script>
