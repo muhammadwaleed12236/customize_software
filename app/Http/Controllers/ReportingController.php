@@ -201,7 +201,12 @@ class ReportingController extends Controller
         $rows = $query->orderBy('products.item_name')->get();
 
         if ($request->ajax()) {
-            return response()->json([
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json([
                 'rows' => $rows,
                 'totalItems' => $rows->count(),
                 'totalQty' => $rows->sum('onhand_qty'),
@@ -469,7 +474,12 @@ class ReportingController extends Controller
         $end        = $request->end_date;             // Y-m-d
 
         if (!$customerId || !$start || !$end) {
-            return response()->json(['error' => 'Missing required parameters'], 422);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => 'Missing required parameters'], 422);
         }
 
         // ── Authorization ──────────────────────────────────────────────────
@@ -486,7 +496,12 @@ class ReportingController extends Controller
         }
 
         if (!$allowed) {
-            return response()->json(['error' => 'Unauthorized'], 403);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => 'Unauthorized'], 403);
         }
 
         // ── Mathematically Exact Opening Balance ─────────────────────────
@@ -1299,6 +1314,11 @@ class ReportingController extends Controller
             }
         }
 
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
         return response()->json([
             'customer' => [
                 'id'             => $customer->id,
@@ -1511,7 +1531,12 @@ class ReportingController extends Controller
         $end        = $request->end_date;
 
         if (!$vendorId || !$start || !$end) {
-            return response()->json(['error' => 'Missing required parameters (vendor and dates)'], 422);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => 'Missing required parameters (vendor and dates)'], 422);
         }
 
         $vendor       = \App\Models\Vendor::findOrFail($vendorId);
@@ -1528,7 +1553,12 @@ class ReportingController extends Controller
         }
 
         if (!$allowed) {
-            return response()->json(['error' => 'Unauthorized vendor access'], 403);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => 'Unauthorized vendor access'], 403);
         }
 
         // ── Mathematically Exact Opening Balance ──────────
@@ -2099,6 +2129,11 @@ class ReportingController extends Controller
             }
         }
 
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
         return response()->json([
             'vendor' => [
                 'id'             => $vendor->id,
@@ -2537,6 +2572,11 @@ class ReportingController extends Controller
             ];
         }
 
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
         return response()->json([
             'data' => $rows,
             'grand_total' => $grandTotalValue,
@@ -2648,6 +2688,11 @@ class ReportingController extends Controller
 
         $data = $query->orderBy('purchases.purchase_date', 'asc')->get();
 
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
         return response()->json([
             'data' => $data
         ]);
@@ -2742,6 +2787,11 @@ class ReportingController extends Controller
         }
 
         $data = $query->orderBy('purchase_orders.order_date', 'desc')->get();
+
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
 
         return response()->json([
             'data' => $data
@@ -3022,7 +3072,12 @@ class ReportingController extends Controller
         }
 
         if (! $allowed) {
-            return response()->json(['error' => 'Unauthorized'], 403);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => 'Unauthorized'], 403);
         }
 
         // ================= DETERMINE OPENING BALANCE =================
@@ -3139,6 +3194,11 @@ class ReportingController extends Controller
         });
 
         // ================= RETURN FORMATTED RESPONSE =================
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
         return response()->json([
             'customer' => [
                 'id' => $customer->id,
@@ -3182,7 +3242,12 @@ class ReportingController extends Controller
             return response()->json($customers);
         } catch (\Exception $e) {
             \Log::error('customersByBranch error: ' . $e->getMessage());
-            return response()->json(['error' => $e->getMessage()], 500);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => $e->getMessage()], 500);
         }
     }
 
@@ -3219,7 +3284,12 @@ class ReportingController extends Controller
         }
 
         if (! $allowed) {
-            return response()->json(['error' => 'Unauthorized'], 403);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => 'Unauthorized'], 403);
         }
 
         // ✅ Get opening balance
@@ -3354,6 +3424,11 @@ class ReportingController extends Controller
         });
 
         // ✅ Return comprehensive response
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
         return response()->json([
             'customer' => [
                 'id' => $customer->id,
@@ -3614,7 +3689,12 @@ class ReportingController extends Controller
 
             return response()->json($results);
         } catch (\Exception $e) {
-            return response()->json(['error' => $e->getMessage()], 500);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => $e->getMessage()], 500);
         }
     }
 
@@ -3660,7 +3740,12 @@ class ReportingController extends Controller
 
             return response()->json($formatted);
         } catch (\Exception $e) {
-            return response()->json(['error' => $e->getMessage()], 500);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => $e->getMessage()], 500);
         }
     }
 
@@ -3778,7 +3863,12 @@ class ReportingController extends Controller
 
             return response()->json($formatted);
         } catch (\Exception $e) {
-            return response()->json(['error' => $e->getMessage()], 500);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => $e->getMessage()], 500);
         }
     }
 
@@ -3916,6 +4006,11 @@ class ReportingController extends Controller
             ];
         });
 
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
         return response()->json([
             'data' => $results,
             'summary' => [
@@ -3993,11 +4088,21 @@ class ReportingController extends Controller
         $endDate     = $request->input('end_date');
 
         if (!$productId) {
-            return response()->json(['error' => 'Please select a valid product.'], 422);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => 'Please select a valid product.'], 422);
         }
 
         if (!$startDate || !$endDate) {
-            return response()->json(['error' => 'Start Date and End Date are required.'], 422);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => 'Start Date and End Date are required.'], 422);
         }
 
         // Security / Branch isolation
@@ -4007,7 +4112,12 @@ class ReportingController extends Controller
 
         $product = Product::with(['unit', 'brand', 'category_relation', 'sub_category_relation', 'variants'])->find($productId);
         if (!$product) {
-            return response()->json(['error' => 'Product not found.'], 404);
+            if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
+        return response()->json(['error' => 'Product not found.'], 404);
         }
 
         $variant = null;
@@ -4896,6 +5006,11 @@ class ReportingController extends Controller
             $warehouseName = $whObj ? $whObj->warehouse_name : "Warehouse #{$warehouseId}";
         }
 
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
         return response()->json([
             'success'   => true,
             'product'   => [
@@ -5449,6 +5564,11 @@ class ReportingController extends Controller
 
         $isBalanced = abs($grandDebit - $grandCredit) < 0.01;
 
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
         return response()->json([
             'rows'          => $rows,
             'grand_ob'      => $grandOb,
@@ -5764,6 +5884,11 @@ class ReportingController extends Controller
         // ── 4. NET PROFIT / (LOSS) ──────────────────────────────
         $netProfit        = $grossProfit - $totalOperatingExpenses;
         $netMarginPercent = $netRevenue > 0 ? round(($netProfit / $netRevenue) * 100, 2) : 0;
+
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
 
         return response()->json([
             'date_from'            => $dateFrom,
@@ -6102,6 +6227,11 @@ class ReportingController extends Controller
         $totalLiabilitiesAndEquity = $totalLiabilities + $totalEquity;
         $isBalanced = abs($totalAssets - $totalLiabilitiesAndEquity) < 0.01;
         $workingCapital = ($totalCash + $totalBank + $totalReceivables + $totalStock) - $totalLiabilities;
+
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
 
         return response()->json([
             'as_of_date'                => $asOfDate,
@@ -6611,6 +6741,11 @@ class ReportingController extends Controller
 
         $branchName = $branchId ? (Branch::find($branchId)?->name ?? 'Branch') : 'All Branches';
 
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
         return response()->json([
             'rows' => $rows,
             'kpi'  => [
@@ -6804,6 +6939,11 @@ class ReportingController extends Controller
 
         $branchName = $branchId ? (Branch::find($branchId)?->name ?? 'Branch') : 'All Branches';
 
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
+
         return response()->json([
             'rows' => $rows,
             'kpi'  => [
@@ -6961,6 +7101,11 @@ class ReportingController extends Controller
             'avg_purchase'     => $rows->count() > 0 ? round($rows->avg('purchase_rate'), 2) : 0,
             'latest_date'      => $rows->first()['changed_date'] ?? '-',
         ];
+
+        if ($request->boolean('has_stock')) {
+            $rows = array_values(array_filter($rows, fn($r) => (float) ($r['balance'] ?? 0) > 0));
+            $grandTotalValue = array_sum(array_column($rows, 'stock_value'));
+        }
 
         return response()->json([
             'rows'    => $rows->values(),

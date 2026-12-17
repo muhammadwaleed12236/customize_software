@@ -425,6 +425,13 @@
                         </div>
 
                         <div class="col-md-2">
+                            <div class="form-check mt-4">
+                                <input class="form-check-input" type="checkbox" id="has_stock" checked>
+                                <label class="form-check-label fw-bold small" for="has_stock">Has Stock Only</label>
+                            </div>
+                        </div>
+
+                        <div class="col-md-2">
                             <button type="button" id="btnSearch" class="btn btn-sm btn-primary w-100 font-weight-bold" style="height: 38px; border-radius: 6px; background: var(--coa-navy); border-color: var(--coa-navy);">
                                 <i class="fas fa-search mr-1"></i> Search Stock
                             </button>
@@ -453,6 +460,13 @@
                                     @endif
                                 @endforeach
                             </select>
+                        </div>
+
+                        <div class="col-md-2">
+                            <div class="form-check mt-4">
+                                <input class="form-check-input" type="checkbox" id="has_stock" checked>
+                                <label class="form-check-label fw-bold small" for="has_stock">Has Stock Only</label>
+                            </div>
                         </div>
 
                         <div class="col-md-2">
@@ -1104,7 +1118,8 @@ $(document).ready(function() {
                 _token: "{{ csrf_token() }}", 
                 product_id: productId,
                 branch_id: branchId,
-                warehouse_id: $('#warehouse_id').val() || 'all'
+                warehouse_id: $('#warehouse_id').val() || 'all',
+                has_stock: $('#has_stock').is(':checked') ? 1 : 0
             },
             success: function(response) {
                 $('#loader').hide();
