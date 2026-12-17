@@ -401,6 +401,7 @@
                             <label class="f-label">Warehouse</label>
                             <select name="warehouse_id" id="warehouse_id" class="form-control form-control-sm" style="height: 38px; border-radius: 6px; border: 1.5px solid #cbd5e1;">
                                 <option value="all">-- All Warehouses --</option>
+                                <option value="shop">Shop / Branch Stock</option>
                                 @foreach($warehouses ?? [] as $wh)
                                     <option value="{{ $wh->id }}">{{ $wh->warehouse_name }}</option>
                                 @endforeach
@@ -810,6 +811,8 @@ $(document).ready(function() {
             $('#negativeStockAlert').addClass('d-none');
             $('#footOpening').text('0.00');
             $('#footPurchased').text('0.00');
+            window._sumOpenValue = 0;
+            $('#footOpenValue').text('Rs. 0.00');
             $('#footPurchAmount').text('Rs. 0.00');
             $('#footDelivered').text('0.00');
             $('#footDeliveredAmount').text('Rs. 0.00');
@@ -866,6 +869,7 @@ $(document).ready(function() {
 
             // ============= ACCUMULATE TOTALS =============
             let opening     = parseFloat(r.initial_stock || 0);
+            let openVal     = parseFloat(r.opening_value || 0);
             let purchased   = parseFloat(r.purchased || 0);
             let purchAmt    = parseFloat(r.purchase_amount || 0);
             let sold        = parseFloat(r.sold || 0);
@@ -876,6 +880,7 @@ $(document).ready(function() {
             let stockValue  = parseFloat(r.stock_value || 0);
 
             sumOpening += opening;
+            window._sumOpenValue = (window._sumOpenValue || 0) + openVal;
             sumPurchased += purchased;
             sumPurchAmount += purchAmt;
             sumDelivered += sold;
@@ -963,6 +968,7 @@ $(document).ready(function() {
         // ============= UPDATE FOOTER TOTALS =============
         $('#footOpening').text(sumOpening.toFixed(2));
         $('#footPurchased').text(sumPurchased.toFixed(2));
+        $('#footOpenValue').text('Rs. ' + (window._sumOpenValue || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}));
         $('#footPurchAmount').text('Rs. ' + sumPurchAmount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}));
         $('#footDelivered').text(sumDelivered.toFixed(2));
         $('#footDeliveredAmount').text('Rs. ' + sumDeliveredAmount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}));

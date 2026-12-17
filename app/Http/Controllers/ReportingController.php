@@ -2202,7 +2202,8 @@ class ReportingController extends Controller
     {
         $productIdRaw = $request->product_id;
         $requestedBranchId = $request->branch_id;
-        $warehouseId = ($request->filled('warehouse_id') && $request->warehouse_id !== 'all') ? (int)$request->warehouse_id : null;
+        $warehouseIdRaw = $request->warehouse_id;
+        $warehouseId = ($warehouseIdRaw === 'shop') ? 'shop' : (($request->filled('warehouse_id') && $warehouseIdRaw !== 'all') ? (int)$warehouseIdRaw : null);
 
         $productId = null;
         $variantId = null;
@@ -2413,7 +2414,8 @@ class ReportingController extends Controller
                     $vReservedQty = floatval($variantReservedQtyMap[$vKey] ?? 0);
 
                     $vWarehouseBreakdown = $vWsQuery->with('warehouse')
-                        ->when($warehouseId, fn($q) => $q->where('warehouse_id', $warehouseId))
+                        ->when($warehouseId === 'shop', fn($q) => $q->whereNull('warehouse_id'))
+                        ->when($warehouseId && $warehouseId !== 'shop', fn($q) => $q->where('warehouse_id', $warehouseId))
                         ->select('warehouse_id', 'quantity')
                         ->get()
                         ->filter(fn($s) => floatval($s->quantity) > 0)
@@ -2511,7 +2513,8 @@ class ReportingController extends Controller
                 $wbQuery->where('branch_id', $allowedBranchId);
             }
             $warehouseBreakdown = $wbQuery->with('warehouse')
-                ->when($warehouseId, fn($q) => $q->where('warehouse_id', $warehouseId))
+                ->when($warehouseId === 'shop', fn($q) => $q->whereNull('warehouse_id'))
+                ->when($warehouseId && $warehouseId !== 'shop', fn($q) => $q->where('warehouse_id', $warehouseId))
                 ->select('warehouse_id', 'quantity')
                 ->get()
                 ->filter(fn($s) => floatval($s->quantity) > 0)
