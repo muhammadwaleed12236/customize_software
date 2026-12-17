@@ -726,7 +726,7 @@
                                 </select>
                             </div>
                             <div id="vendorSelectBoxContainer" class="flex-grow-1 d-none" style="min-width: 0;">
-                                <select class="form-select select2" id="vendorSelect" name="vendor_id" style="width:100%">
+                                <select class="form-select form-select-sm" id="vendorSelect" name="vendor_id" style="width:100%">
                                     <option value="">Select or search vendor...</option>
                                     @foreach(\App\Models\Vendor::orderBy('name')->get() as $v)
                                         <option value="{{ $v->id }}">{{ $v->name }}</option>

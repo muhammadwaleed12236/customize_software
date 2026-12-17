@@ -936,14 +936,16 @@
                         @endif
 
                         <!--=========================*
-                         🔔 Notifications (always visible for logged-in users)
+                         🔔 Notifications (linked to dashboard.financials)
                     *===========================-->
+                        @if(Auth::user()->hasRole('super admin') || Auth::user()->can('dashboard.financials'))
                         <li class="nav-item">
                             <a href="{{route('notifications.index')}}" class="nav-link">
                                 <i class="menu_icon fas fa-bell"></i>
                                 <span class="menu-title">Notifications</span>
                             </a>
                         </li>
+                        @endif
 
                         {{-- ✅ Complaints --}}
                         @if(Auth::user()->canAny(['complaint.view', 'complaint.create', 'warehouse.stock.view']))
