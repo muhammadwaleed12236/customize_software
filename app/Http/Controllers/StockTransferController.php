@@ -257,30 +257,41 @@ class StockTransferController extends Controller
     {
         $stockTransfer->load(['fromWarehouse', 'toWarehouse', 'fromBranch', 'toBranch', 'product.variants', 'variant']);
         $products = \App\Models\Product::with('variants')->orderBy('item_name')->get();
-        return view('admin_panel.warehouses.stock_transfers.edit', compact('stockTransfer', 'products'));
+        $warehouses = Warehouse::orderBy('warehouse_name')->get();
+        $branches = \App\Models\Branch::orderBy('name')->get();
+        return view('admin_panel.warehouses.stock_transfers.edit', compact('stockTransfer', 'products', 'warehouses', 'branches'));
     }
 
     public function update(Request $request, StockTransfer $stockTransfer)
     {
         $request->validate([
-            'quantity'   => 'required|numeric|min:0.01',
-            'variant_id' => 'nullable|integer',
-            'remarks'    => 'nullable|string',
+            'product_id'    => 'required|exists:products,id',
+            'from_location' => 'required|string',
+            'to_location'   => 'required|string',
+            'quantity'      => 'required|numeric|min:0.01',
+            'variant_id'    => 'nullable|integer',
+            'remarks'       => 'nullable|string',
         ]);
 
+        $newProductId = (int) $request->input('product_id');
         $newQty       = (float) $request->input('quantity');
         $newVariantId = $request->filled('variant_id') ? (int) $request->input('variant_id') : null;
         $remarks      = $request->input('remarks', $stockTransfer->remarks);
 
+        [$fromType, $fromLocId] = array_pad(explode('_', $request->input('from_location'), 2), 2, 0);
+        [$toType, $toLocId]     = array_pad(explode('_', $request->input('to_location'), 2), 2, 0);
+        $fromLocId = (int) $fromLocId;
+        $toLocId   = (int) $toLocId;
+
         try {
-            DB::transaction(function () use ($stockTransfer, $newQty, $newVariantId, $remarks) {
+            DB::transaction(function () use ($stockTransfer, $newProductId, $newQty, $newVariantId, $remarks, $fromType, $fromLocId, $toType, $toLocId) {
                 $oldQty       = (float) $stockTransfer->quantity;
                 $oldVariantId = $stockTransfer->variant_id;
-                $productId    = $stockTransfer->product_id;
+                $oldProductId = $stockTransfer->product_id;
 
                 // 1. Reverse old transfer
                 $oldSrc = WarehouseStock::lockForUpdate()
-                    ->where('product_id', $productId)
+                    ->where('product_id', $oldProductId)
                     ->when($stockTransfer->from_warehouse_id, fn($q) => $q->where('warehouse_id', $stockTransfer->from_warehouse_id), fn($q) => $q->where('branch_id', $stockTransfer->from_branch_id)->whereNull('warehouse_id'))
                     ->when($oldVariantId, fn($q) => $q->where('variant_id', $oldVariantId), fn($q) => $q->whereNull('variant_id'))
                     ->first();
@@ -290,7 +301,7 @@ class StockTransferController extends Controller
                 }
 
                 $oldDest = WarehouseStock::lockForUpdate()
-                    ->where('product_id', $productId)
+                    ->where('product_id', $oldProductId)
                     ->when($stockTransfer->to_shop, fn($q) => $q->where('branch_id', $stockTransfer->to_branch_id)->whereNull('warehouse_id'), fn($q) => $q->where('warehouse_id', $stockTransfer->to_warehouse_id))
                     ->when($oldVariantId, fn($q) => $q->where('variant_id', $oldVariantId), fn($q) => $q->whereNull('variant_id'))
                     ->first();
@@ -301,23 +312,24 @@ class StockTransferController extends Controller
 
                 // 2. Apply new transfer
                 $newSrc = WarehouseStock::lockForUpdate()
-                    ->where('product_id', $productId)
-                    ->when($stockTransfer->from_warehouse_id, fn($q) => $q->where('warehouse_id', $stockTransfer->from_warehouse_id), fn($q) => $q->where('branch_id', $stockTransfer->from_branch_id)->whereNull('warehouse_id'))
+                    ->where('product_id', $newProductId)
+                    ->when($fromType === 'warehouse', fn($q) => $q->where('warehouse_id', $fromLocId), fn($q) => $q->where('branch_id', $fromLocId)->whereNull('warehouse_id'))
                     ->when($newVariantId, fn($q) => $q->where('variant_id', $newVariantId), fn($q) => $q->whereNull('variant_id'))
                     ->first();
 
                 if (!$newSrc || $newSrc->quantity < $newQty) {
-                    throw new \Exception('Insufficient stock at source location for the updated quantity/variant.');
+                    throw new \Exception('Insufficient stock at source location for the updated product/quantity/variant.');
                 }
                 $newSrc->quantity -= $newQty;
                 $newSrc->save();
 
                 $branchId = $newSrc->branch_id;
-                $newDest = WarehouseStock::firstOrCreate(
+                $toShop   = ($toType === 'branch') ? 1 : 0;
+                $newDest  = WarehouseStock::firstOrCreate(
                     [
-                        'branch_id'    => $branchId,
-                        'warehouse_id' => $stockTransfer->to_shop ? null : $stockTransfer->to_warehouse_id,
-                        'product_id'   => $productId,
+                        'branch_id'    => $toShop ? $toLocId : $branchId,
+                        'warehouse_id' => $toShop ? null : $toLocId,
+                        'product_id'   => $newProductId,
                         'variant_id'   => $newVariantId,
                     ],
                     ['quantity' => 0, 'price' => $newSrc->price ?? 0]
@@ -326,9 +338,15 @@ class StockTransferController extends Controller
                 $newDest->save();
 
                 $stockTransfer->update([
-                    'variant_id' => $newVariantId,
-                    'quantity'   => $newQty,
-                    'remarks'    => $remarks,
+                    'product_id'        => $newProductId,
+                    'variant_id'        => $newVariantId,
+                    'from_warehouse_id' => $fromType === 'warehouse' ? $fromLocId : null,
+                    'from_branch_id'    => $fromType === 'branch' ? $fromLocId : null,
+                    'to_warehouse_id'   => $toShop ? null : $toLocId,
+                    'to_branch_id'      => $toShop ? $toLocId : null,
+                    'to_shop'           => $toShop,
+                    'quantity'          => $newQty,
+                    'remarks'           => $remarks,
                 ]);
             });
 

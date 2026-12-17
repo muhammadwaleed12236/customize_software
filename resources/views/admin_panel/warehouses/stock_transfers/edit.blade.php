@@ -12,17 +12,27 @@
                     @if(session('error'))
                         <div class="alert alert-danger">{{ session('error') }}</div>
                     @endif
+                    @php
+                        $currentFrom = $stockTransfer->from_warehouse_id ? ('warehouse_' . $stockTransfer->from_warehouse_id) : ('branch_' . $stockTransfer->from_branch_id);
+                        $currentTo   = $stockTransfer->to_shop ? ('branch_' . $stockTransfer->to_branch_id) : ('warehouse_' . $stockTransfer->to_warehouse_id);
+                    @endphp
                     <form action="{{ route('stock_transfers.update', $stockTransfer->id) }}" method="POST">
                         @csrf
                         @method('PUT')
                         <div class="row g-3">
                             <div class="col-md-4">
                                 <label class="form-label fw-bold">Product</label>
-                                <input type="text" class="form-control" value="{{ $stockTransfer->product->item_name ?? 'N/A' }}" readonly>
+                                <select name="product_id" id="edit_product_id" class="form-select select2" required>
+                                    @foreach($products as $p)
+                                        <option value="{{ $p->id }}" data-variants='@json($p->variants)' {{ $stockTransfer->product_id == $p->id ? 'selected' : '' }}>
+                                            {{ $p->item_code }} — {{ $p->item_name }}
+                                        </option>
+                                    @endforeach
+                                </select>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label fw-bold">Color / Variant</label>
-                                <select name="variant_id" class="form-select">
+                                <select name="variant_id" id="edit_variant_id" class="form-select">
                                     <option value="">-- No Variant (Standard) --</option>
                                     @foreach($stockTransfer->product->variants ?? [] as $v)
                                         <option value="{{ $v->id }}" {{ $stockTransfer->variant_id == $v->id ? 'selected' : '' }}>
@@ -34,6 +44,44 @@
                             <div class="col-md-4">
                                 <label class="form-label fw-bold">Quantity</label>
                                 <input type="number" step="0.01" min="0.01" name="quantity" class="form-control" value="{{ old('quantity', $stockTransfer->quantity) }}" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">From Location (Source)</label>
+                                <select name="from_location" class="form-select select2" required>
+                                    <optgroup label="Branches (Shop Stock)">
+                                        @foreach($branches as $b)
+                                            <option value="branch_{{ $b->id }}" {{ $currentFrom === 'branch_' . $b->id ? 'selected' : '' }}>
+                                                {{ $b->name }} (Shop)
+                                            </option>
+                                        @endforeach
+                                    </optgroup>
+                                    <optgroup label="Warehouses">
+                                        @foreach($warehouses as $w)
+                                            <option value="warehouse_{{ $w->id }}" {{ $currentFrom === 'warehouse_' . $w->id ? 'selected' : '' }}>
+                                                {{ $w->warehouse_name }}
+                                            </option>
+                                        @endforeach
+                                    </optgroup>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">To Location (Destination)</label>
+                                <select name="to_location" class="form-select select2" required>
+                                    <optgroup label="Branches (Shop Stock)">
+                                        @foreach($branches as $b)
+                                            <option value="branch_{{ $b->id }}" {{ $currentTo === 'branch_' . $b->id ? 'selected' : '' }}>
+                                                {{ $b->name }} (Shop)
+                                            </option>
+                                        @endforeach
+                                    </optgroup>
+                                    <optgroup label="Warehouses">
+                                        @foreach($warehouses as $w)
+                                            <option value="warehouse_{{ $w->id }}" {{ $currentTo === 'warehouse_' . $w->id ? 'selected' : '' }}>
+                                                {{ $w->warehouse_name }}
+                                            </option>
+                                        @endforeach
+                                    </optgroup>
+                                </select>
                             </div>
                             <div class="col-md-12">
                                 <label class="form-label fw-bold">Remarks</label>
@@ -49,4 +97,22 @@
         </div>
     </div>
 </div>
+@endsection
+@section('js')
+<script>
+    $(document).ready(function () {
+        if ($.fn.select2) {
+            $('.select2').select2({ width: '100%' });
+        }
+        $('#edit_product_id').on('change', function () {
+            const variants = $(this).find(':selected').data('variants') || [];
+            const $vSelect = $('#edit_variant_id');
+            $vSelect.empty().append('<option value="">-- No Variant (Standard) --</option>');
+            variants.forEach(function (v) {
+                const label = v.color || v.variant_name || ('Variant #' + v.id);
+                $vSelect.append(`<option value="${v.id}">${label}</option>`);
+            });
+        });
+    });
+</script>
 @endsection
