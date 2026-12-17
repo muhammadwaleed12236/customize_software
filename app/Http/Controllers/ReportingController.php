@@ -2180,7 +2180,14 @@ class ReportingController extends Controller
         $products = Product::with('variants')->orderBy('item_name')->get();
 
         $warehouses = \App\Models\Warehouse::query()
-            ->when($selectedBranchId && $selectedBranchId !== 'all', fn($q) => $q->where('branch_id', $selectedBranchId))
+            ->when($selectedBranchId && $selectedBranchId !== 'all', function ($q) use ($selectedBranchId) {
+                $whIds = DB::table('warehouse_stocks')
+                    ->where('branch_id', $selectedBranchId)
+                    ->whereNotNull('warehouse_id')
+                    ->distinct()
+                    ->pluck('warehouse_id');
+                $q->whereIn('id', $whIds);
+            })
             ->orderBy('warehouse_name')
             ->get();
 
