@@ -775,6 +775,9 @@
 
 <script>
 $(document).ready(function() {
+    if ($.fn.select2) {
+        $('#product_id, #warehouse_id').select2({ width: '100%' });
+    }
     var warehouseDataStore = {}; // ✅ Global storage for warehouse data
     var stockTable = null;
 
