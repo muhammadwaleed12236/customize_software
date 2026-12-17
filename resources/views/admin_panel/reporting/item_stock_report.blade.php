@@ -937,6 +937,7 @@ $(document).ready(function() {
                     <td>${r.item_name}${packBadge}</td>
                     <td class="text-end">${formatQtyWithCarton(opening)}</td>
                     <td class="text-end">${formatQtyWithCarton(purchased)}</td>
+                    <td class="text-end">Rs. ${parseFloat(r.opening_value || 0).toFixed(2)}</td>
                     <td class="text-end">Rs. ${purchAmt.toFixed(2)}</td>
                     <td class="text-end fw-bold text-success" title="Physically Delivered Qty (دیے گئے)">${formatQtyWithCarton(sold)}</td>
                     <td class="text-end">Rs. ${saleAmt.toFixed(2)}</td>
