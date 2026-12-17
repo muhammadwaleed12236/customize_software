@@ -97,23 +97,29 @@
         </div>
     </div>
 </div>
-@endsection
-@section('js')
 <script>
-    $(document).ready(function () {
+    document.addEventListener('DOMContentLoaded', function () {
         const productVariantsMap = @json($products->mapWithKeys(fn($p) => [$p->id => $p->variants->map(fn($v) => ['id' => $v->id, 'label' => $v->color ?: ($v->variant_name ?: ('Variant #' . $v->id))])]));
-        if ($.fn.select2) {
+        if (window.jQuery && $.fn.select2) {
             $('.select2').select2({ width: '100%' });
         }
-        $('#edit_product_id').on('change', function () {
-            const pid = $(this).val();
+        const prodEl = document.getElementById('edit_product_id');
+        const varEl  = document.getElementById('edit_variant_id');
+        function loadVariants(pid) {
             const variants = productVariantsMap[pid] || [];
-            const $vSelect = $('#edit_variant_id');
-            $vSelect.empty().append('<option value="">-- No Variant (Standard) --</option>');
+            varEl.innerHTML = '<option value="">-- No Variant (Standard) --</option>';
             variants.forEach(function (v) {
-                $vSelect.append(`<option value="${v.id}">${v.label}</option>`);
+                const opt = document.createElement('option');
+                opt.value = v.id;
+                opt.textContent = v.label;
+                varEl.appendChild(opt);
             });
-        });
+        }
+        if (window.jQuery) {
+            $('#edit_product_id').on('change', function () { loadVariants($(this).val()); });
+        } else if (prodEl) {
+            prodEl.addEventListener('change', function () { loadVariants(this.value); });
+        }
     });
 </script>
 @endsection
