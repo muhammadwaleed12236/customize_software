@@ -697,7 +697,9 @@
                         <ul class="navbar-nav navbar-nav-right mr-0" style="flex-direction:row; align-items:center; gap:4px;">
 
                             {{-- Notification Bell --}}
+                            @if(Auth::user()->hasRole('super admin') || Auth::user()->can('dashboard.financials'))
                             @include('components.notification-icon')
+                            @endif
 
                             {{-- User Profile --}}
                             <li class="nav-item nav-profile dropdown">
