@@ -913,7 +913,9 @@
                                     <li><a href="{{ route('sales.officer.index') }}"><i class="fas fa-user-tie"></i> Salesmen (Officers)</a></li>
                                     @endcan
                                     @can('sale.create')
+                                    @if(Auth::user()->hasRole('super admin') || Auth::user()->can('dashboard.financials'))
                                     <li><a href="{{ route('sale.settings.index') }}"><i class="fas fa-cog text-warning"></i> Sale Screen Settings</a></li>
+                                    @endif
                                     @endcan
                                     @can('sale.return.view')
                                     <li><a href="{{ route('sale.returns.index') }}"><i class="fas fa-undo"></i> Sale Returns</a></li>
