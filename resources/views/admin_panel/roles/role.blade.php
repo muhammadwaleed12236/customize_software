@@ -1019,8 +1019,12 @@
                                             <span class="fw-bold text-dark small">Show Dashboard Financials</span>
                                         </label>
                                         <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
+                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="sale.create" id="quickPermSaleCreate">
+                                            <span class="fw-bold text-dark small">Create New Sale / POS</span>
+                                        </label>
+                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
                                             <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="sale.view.all" id="quickPermSaleViewAll">
-                                            <span class="fw-bold text-dark small">View All Branch Sales</span>
+                                            <span class="fw-bold text-dark small">View All Sales</span>
                                         </label>
                                     </div>
                                 </div>
