@@ -190,8 +190,8 @@ use App\Http\Controllers\ComplaintController;
 ///////////////////////////////////////////////////////////////////////////////
     //////////
 Route::get('/search_products', [ProductController::class, 'searchProducts'])
-     ->middleware('permission:product.view')->name('products_search');
-    Route::get('/search-products-sale', [ProductController::class, 'searchProductsForSalebypagination'])->middleware('permission:product.view')->name('search-products-sale');
+     ->middleware('permission:product.view|sale.create')->name('products_search');
+    Route::get('/search-products-sale', [ProductController::class, 'searchProductsForSalebypagination'])->middleware('permission:product.view|sale.create')->name('search-products-sale');
     Route::get('/products/warehouses', [ProductController::class, 'warehouses'])->middleware('permission:product.view')->name('products.warehouses');
     Route::get('/stock-locations', [ProductController::class, 'stockLocations'])->middleware('permission:warehouse.stock.view')->name('stock.locations');
     Route::get('/stock-locations/data', [ProductController::class, 'stockLocationsData'])->middleware('permission:warehouse.stock.view')->name('stock.locations.data');
@@ -280,12 +280,12 @@ Route::get('/check-product-name', [ProductController::class, 'checkProductName']
     // Customer Routes
     // Dropdown list (by type)
     Route::get('sale/customers', [CustomerController::class, 'saleindex'])
-        ->middleware('permission:customer.view')->name('salecustomers.index');
+        ->middleware('permission:customer.view|sale.create')->name('salecustomers.index');
 
     // Single customer detail
     Route::get('sale/customers/{id}', [CustomerController::class, 'show'])
-        ->middleware('permission:customer.view')->name('salecustomers.show');
-    Route::get('/get-customer/{id}', [SaleController::class, 'getCustomerData'])->middleware('permission:customer.view')->name('customers.show');
+        ->middleware('permission:customer.view|sale.create')->name('salecustomers.show');
+    Route::get('/get-customer/{id}', [SaleController::class, 'getCustomerData'])->middleware('permission:customer.view|sale.create')->name('customers.show');
     // Cutomer create
     Route::get('/customers', [CustomerController::class, 'index'])->middleware('permission:customer.view')->name('customers.index');
     Route::get('/customers/create', [CustomerController::class, 'create'])->middleware('permission:customer.create')->name('customers.create');
@@ -402,7 +402,7 @@ Route::get('/check-product-name', [ProductController::class, 'checkProductName']
     Route::put('/purchase/{id}', [PurchaseController::class, 'update'])->middleware('permission:purchase.edit')->name('purchase.update');
     Route::delete('/purchase/{id}', [PurchaseController::class, 'destroy'])->middleware('permission:purchase.delete')->name('purchase.destroy');
     Route::post('/purchase/{id}/void', [PurchaseController::class, 'voidPurchase'])->middleware('permission:purchase.delete|purchase.edit')->name('purchase.void');
-    Route::post('/search_products', [ProductController::class, 'searchProducts'])->middleware('permission:product.view')->name('search_products');
+    Route::post('/search_products', [ProductController::class, 'searchProducts'])->middleware('permission:product.view|sale.create')->name('search_products');
     Route::get('/purchase/{id}/invoice', [PurchaseController::class, 'Invoice'])->middleware('permission:purchase.invoice')->name('purchase.invoice');
     Route::get('/purchase/{id}/thermal-invoice', [PurchaseController::class, 'thermalInvoice'])->middleware('permission:purchase.invoice')->name('purchase.thermal');
     Route::post('/purchase/{id}/pay', [PurchaseController::class, 'payPurchase'])->middleware('permission:purchase.create|purchase.edit')->name('purchase.pay');
