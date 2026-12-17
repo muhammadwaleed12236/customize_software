@@ -1010,6 +1010,20 @@
                         <div class="tab-content" id="rolePermTabContent">
                             <!-- TAB 1: Standard Permissions -->
                             <div class="tab-pane fade show active" id="standard-perms-pane" role="tabpanel">
+                                <!-- Quick Visibility Toggles (Top 2 Checkboxes) -->
+                                <div class="card border-primary mb-3 shadow-sm">
+                                    <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-4" style="background:#eff6ff;">
+                                        <span class="fw-bold text-primary small"><i class="fa fa-sliders-h me-1"></i> Quick Access:</span>
+                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
+                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="dashboard.financials" id="quickPermDashboard">
+                                            <span class="fw-bold text-dark small">Show Dashboard Financials</span>
+                                        </label>
+                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
+                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="sale.view.all" id="quickPermSaleViewAll">
+                                            <span class="fw-bold text-dark small">View All Branch Sales</span>
+                                        </label>
+                                    </div>
+                                </div>
                                 <!-- Search and Controls -->
                                 <div class="perm-controls-bar d-flex align-items-center mb-3" style="gap:12px;">
                                     <div style="min-width:260px;">

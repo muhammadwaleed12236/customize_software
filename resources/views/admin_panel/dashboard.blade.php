@@ -292,6 +292,7 @@
                 </div>
             </div>
 
+            @if(Auth::user()->hasRole('super admin') || Auth::user()->can('dashboard.financials'))
             {{-- ══════════════════════════════════════════════════
                  ROW 1: CURRENT & LAST MONTH REVENUE METRICS
             ══════════════════════════════════════════════════ --}}
@@ -694,6 +695,11 @@
                     </div>
                 </div>
             </div>
+            @else
+                <div class="alert alert-info mt-3 border-0 shadow-sm">
+                    <i class="fas fa-info-circle me-1"></i> Welcome, <strong>{{ Auth::user()->name }}</strong>! Use the <strong>+ New Sale / POS</strong> button above to create a new sale.
+                </div>
+            @endif
 
         </div>
     </div>
