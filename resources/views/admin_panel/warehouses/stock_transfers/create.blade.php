@@ -168,11 +168,6 @@ textarea.f-control { resize:vertical; }
                             <option value="">— Select Product First —</option>
                         </select>
                     </td>
-                    <td>
-                        <select name="variant_id[]" class="form-select variant-select">
-                            <option value="">-- Standard --</option>
-                        </select>
-                    </td>
                     <td class="cell-stock">
                         <input type="text" class="avail-stock" readonly value="—" style="text-align:right;">
                     </td>
