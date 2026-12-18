@@ -406,6 +406,17 @@ $(function () {
         }
     });
 
+    const transferProductVariants = @json($products->mapWithKeys(fn($p) => [$p->id => $p->variants->map(fn($v) => ['id' => $v->id, 'label' => $v->color ?: ($v->variant_name ?: ('Variant #' . $v->id))])]));
+    $(document).on('change', '.product-select', function () {
+        const pid = $(this).val();
+        const $vSelect = $(this).closest('tr').find('.variant-select');
+        const variants = transferProductVariants[pid] || [];
+        $vSelect.empty().append('<option value="">-- Standard --</option>');
+        variants.forEach(function (v) {
+            $vSelect.append(`<option value="${v.id}">${v.label}</option>`);
+        });
+    });
+
     /* ─── Qty input: cap at max ─── */
     $(document).on('input', '.transfer-qty', function () {
         const max = parseFloat($(this).attr('max')) || 0;
