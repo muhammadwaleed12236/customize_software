@@ -137,7 +137,8 @@ textarea.f-control { resize:vertical; }
         <table class="items-table" id="product_table">
             <thead>
                 <tr>
-                    <th style="width:30%">Product / Item</th>
+                    <th style="width:25%">Product / Item</th>
+                    <th style="width:15%">Color / Variant</th>
                     <th style="width:28%">Transfer From (Source)</th>
                     <th style="width:14%; text-align:right;">Available Qty</th>
                     <th style="width:18%; text-align:right;">Transfer Qty</th>
@@ -158,8 +159,18 @@ textarea.f-control { resize:vertical; }
                         </select>
                     </td>
                     <td>
+                        <select name="variant_id[]" class="form-select variant-select">
+                            <option value="">-- Standard --</option>
+                        </select>
+                    </td>
+                    <td>
                         <select name="from_location[]" class="source-select">
                             <option value="">— Select Product First —</option>
+                        </select>
+                    </td>
+                    <td>
+                        <select name="variant_id[]" class="form-select variant-select">
+                            <option value="">-- Standard --</option>
                         </select>
                     </td>
                     <td class="cell-stock">
