@@ -129,6 +129,76 @@
                     </div>
                 </div>
 
+                <div class="card border border-primary rounded-3 mb-4">
+                    <div class="card-header bg-light py-2 d-flex justify-content-between align-items-center">
+                        <h6 class="mb-0 fw-bold text-dark small text-uppercase">
+                            <i class="fa fa-money-bill-wave text-success me-1"></i> Refund Settlement Mode (Account Ledger Sync)
+                        </h6>
+                        <span class="badge {{ ($currentRefundType ?? 'credit') === 'cash' ? 'bg-success' : 'bg-info text-dark' }}">
+                            Current: {{ ($currentRefundType ?? 'credit') === 'cash' ? 'Cash Refund' : 'Credit Note (Vendor Ledger)' }}
+                        </span>
+                    </div>
+                    <div class="card-body">
+                        <div class="row g-3 align-items-center">
+                            <div class="col-md-5">
+                                <label class="form-label text-primary small fw-bold">Refund Type *</label>
+                                <select name="refund_type" id="pr_refund_type" class="form-select border-primary fw-bold" style="background-color: #fff9e6;">
+                                    <option value="credit" {{ old('refund_type', $currentRefundType ?? 'credit') === 'credit' ? 'selected' : '' }}>
+                                        Credit Note (Adjust Vendor Payable Only)
+                                    </option>
+                                    <option value="cash" {{ old('refund_type', $currentRefundType ?? 'credit') === 'cash' ? 'selected' : '' }}>
+                                        Cash / Bank Refund (Received from Vendor)
+                                    </option>
+                                </select>
+                            </div>
+                            <div class="col-md-7 small text-muted mt-3">
+                                <i class="fa fa-shield-alt text-success me-1"></i>
+                                Switching refund type cleanly deletes old Account Ledger &amp; Vendor offset entries before posting new ones — <strong>no duplicate entries</strong> and <strong>no auto-sync re-insertion</strong>.
+                            </div>
+                        </div>
+
+                        <div id="prCashRefundSection" class="{{ old('refund_type', $currentRefundType ?? 'credit') === 'cash' ? '' : 'd-none' }} mt-3 pt-3 border-top">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <label class="form-label fw-bold small mb-0">Cash / Bank Account(s)</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary" id="btnAddPrRefundRow">
+                                    <i class="fa fa-plus me-1"></i> Add Account
+                                </button>
+                            </div>
+                            <div id="prRefundRowsContainer">
+                                @php
+                                    $prPrefillRows = ($existingRefunds ?? collect())->count() > 0
+                                        ? $existingRefunds
+                                        : collect([(object)['account_id' => '', 'amount' => (float)$return->net_amount]]);
+                                @endphp
+                                @foreach($prPrefillRows as $rRow)
+                                    <div class="row g-2 mb-2 pr-refund-row align-items-center">
+                                        <div class="col-md-7">
+                                            <select name="refund_account_id[]" class="form-select form-select-sm pr-refund-acc">
+                                                <option value="">-- Select Cash / Bank Account --</option>
+                                                @foreach($accounts ?? [] as $acc)
+                                                    <option value="{{ $acc->id }}" {{ (int)($rRow->account_id ?? 0) === (int)$acc->id ? 'selected' : '' }}>
+                                                        {{ $acc->title }}
+                                                    </option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <input type="number" step="0.01" min="0" name="refund_amount[]" class="form-control form-control-sm text-end fw-bold pr-refund-amt" value="{{ number_format((float)($rRow->amount ?? 0), 2, '.', '') }}" placeholder="0.00">
+                                        </div>
+                                        <div class="col-md-1 text-center">
+                                            <button type="button" class="btn btn-sm btn-outline-danger btn-remove-pr-refund">&times;</button>
+                                        </div>
+                                    </div>
+                                @endforeach
+                            </div>
+                            <div class="text-end mt-2 small">
+                                <strong>Total Cash Refund: </strong>
+                                <span id="prRefundTotalDisplay" class="fw-bold text-success">Rs. 0.00</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="row g-3 align-items-start mb-4">
                     <div class="col-md-7">
                         <label class="form-label text-muted small fw-bold">Remarks</label>
@@ -211,6 +281,49 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         });
         recalc();
+    }
+
+    const prRefundType = document.getElementById('pr_refund_type');
+    const prCashSection = document.getElementById('prCashRefundSection');
+    const prRefundContainer = document.getElementById('prRefundRowsContainer');
+    const btnAddPrRefund = document.getElementById('btnAddPrRefundRow');
+    const prRefundTotalEl = document.getElementById('prRefundTotalDisplay');
+
+    function updatePrRefundTotal() {
+        if (!prRefundContainer || !prRefundTotalEl) return;
+        let sum = 0;
+        prRefundContainer.querySelectorAll('.pr-refund-amt').forEach(inp => sum += parseFloat(inp.value || 0));
+        prRefundTotalEl.textContent = fmt(sum);
+    }
+
+    if (prRefundType && prCashSection) {
+        prRefundType.addEventListener('change', function () {
+            prCashSection.classList.toggle('d-none', this.value !== 'cash');
+            updatePrRefundTotal();
+        });
+    }
+    if (btnAddPrRefund && prRefundContainer) {
+        btnAddPrRefund.addEventListener('click', function () {
+            const first = prRefundContainer.querySelector('.pr-refund-row');
+            if (!first) return;
+            const clone = first.cloneNode(true);
+            clone.querySelector('.pr-refund-acc').value = '';
+            clone.querySelector('.pr-refund-amt').value = '0.00';
+            prRefundContainer.appendChild(clone);
+            updatePrRefundTotal();
+        });
+    }
+    if (prRefundContainer) {
+        prRefundContainer.addEventListener('input', e => { if (e.target.classList.contains('pr-refund-amt')) updatePrRefundTotal(); });
+        prRefundContainer.addEventListener('click', e => {
+            if (e.target.classList.contains('btn-remove-pr-refund')) {
+                if (prRefundContainer.querySelectorAll('.pr-refund-row').length > 1) {
+                    e.target.closest('.pr-refund-row').remove();
+                    updatePrRefundTotal();
+                }
+            }
+        });
+        updatePrRefundTotal();
     }
 });
 </script>

@@ -2481,7 +2481,19 @@ class PurchaseController extends Controller
         }
 
         $return = \App\Models\PurchaseReturn::with(['vendor', 'warehouse', 'purchase', 'items.product'])->findOrFail($id);
-        return view('admin_panel.purchase.purchase_return.edit', compact('return'));
+        $branchId = $return->purchase?->branch_id ?? Auth::user()->branch_id ?? null;
+        $accounts = \App\Models\Account::when($branchId, fn($q) => $q->where('branch_id', $branchId))->orderBy('title')->get();
+
+        $existingRefunds = DB::table('account_ledger_entries')
+            ->where('voucher_type', 'receipt')
+            ->where('voucher_id', $return->id)
+            ->where('voucher_no', $return->return_invoice)
+            ->select('id', 'account_id', 'debit as amount')
+            ->get();
+
+        $currentRefundType = ($existingRefunds->isNotEmpty() || (float)($return->paid ?? 0) > 0) ? 'cash' : 'credit';
+
+        return view('admin_panel.purchase.purchase_return.edit', compact('return', 'accounts', 'existingRefunds', 'currentRefundType'));
     }
 
     public function updatePurchaseReturn(Request $request, $id)
@@ -2496,10 +2508,31 @@ class PurchaseController extends Controller
             'items.*.price'  => 'required|numeric|min:0',
             'items.*.disc'   => 'nullable|numeric|min:0',
             'extra_discount' => 'nullable|numeric|min:0',
+            'refund_type'    => 'nullable|in:credit,cash',
             'remarks'        => 'nullable|string|max:500',
         ]);
 
         $return = \App\Models\PurchaseReturn::with(['items', 'purchase'])->findOrFail($id);
+        $changeRefund = $request->filled('refund_type');
+        $newRefundType = $changeRefund ? $request->input('refund_type') : null;
+
+        // Calculate new net amount & validate cash refund lines before modifying DB
+        $validatedRefundLines = [];
+        $totalRefundPaid = 0.0;
+        if ($changeRefund && $newRefundType === 'cash') {
+            $refundAccountIds = $request->input('refund_account_id', []);
+            $refundAmounts    = $request->input('refund_amount', []);
+            foreach ($refundAccountIds as $i => $accountId) {
+                $amt = (float)($refundAmounts[$i] ?? 0);
+                if (!empty($accountId) && $amt > 0) {
+                    $validatedRefundLines[] = ['account_id' => (int)$accountId, 'amount' => $amt];
+                    $totalRefundPaid += $amt;
+                }
+            }
+            if (empty($validatedRefundLines) || $totalRefundPaid <= 0) {
+                return back()->withInput()->with('error', 'Please select at least one Cash/Bank account and enter a valid refund amount.');
+            }
+        }
 
         DB::beginTransaction();
         try {
@@ -2531,13 +2564,22 @@ class PurchaseController extends Controller
 
             $extraDiscount = max(0.0, (float)$request->input('extra_discount', 0));
             $netAmount = max(0.0, ($subtotal - $totalItemDiscount) - $extraDiscount);
-            $paid = (float)($return->paid ?? 0);
+
+            if ($changeRefund && $newRefundType === 'cash' && $totalRefundPaid > $netAmount + 0.01) {
+                DB::rollBack();
+                return back()->withInput()->with('error', 'Total cash refund (Rs. ' . number_format($totalRefundPaid, 2) . ') cannot exceed net return total (Rs. ' . number_format($netAmount, 2) . ').');
+            }
+
+            $effectivePaid = $changeRefund
+                ? ($newRefundType === 'cash' ? $totalRefundPaid : 0.0)
+                : (float)($return->paid ?? 0);
 
             $return->bill_amount    = $subtotal;
             $return->item_discount  = $totalItemDiscount;
             $return->extra_discount = $extraDiscount;
             $return->net_amount     = $netAmount;
-            $return->balance        = max(0.0, $netAmount - $paid);
+            $return->paid           = $effectivePaid;
+            $return->balance        = max(0.0, $netAmount - $effectivePaid);
             if ($request->has('remarks')) {
                 $return->remarks = $request->input('remarks');
             }
@@ -2545,6 +2587,10 @@ class PurchaseController extends Controller
 
             // Update existing Vendor Ledger credit_note row in-place (ZERO double entry!)
             $vendorId = (int)$return->vendor_id;
+            $branchId = $return->purchase?->branch_id ?? Auth::user()->branch_id ?? 1;
+            $txnDate  = $return->return_date ?: now()->toDateString();
+            $txnTs    = \Carbon\Carbon::parse($txnDate)->setTime(12, 0, 0);
+
             if ($vendorId > 0) {
                 $ledgerRow = VendorLedger::where('vendor_id', $vendorId)
                     ->where('transaction_type', 'credit_note')
@@ -2557,7 +2603,6 @@ class PurchaseController extends Controller
                     $ledgerRow->credit_amount = 0;
                     $ledgerRow->save();
                 } else {
-                    $branchId = $return->purchase?->branch_id ?? Auth::user()->branch_id ?? 1;
                     $desc = $return->purchase
                         ? "Purchase Return Invoice #{$return->return_invoice} against Purchase Invoice #{$return->purchase->invoice_no}"
                         : "Direct Purchase Return #{$return->return_invoice}";
@@ -2568,7 +2613,7 @@ class PurchaseController extends Controller
                         'admin_or_user_id' => auth()->id() ?? 1,
                         'transaction_type' => 'credit_note',
                         'reference_id'     => $return->id,
-                        'transaction_date' => $return->return_date ?? now()->toDateString(),
+                        'transaction_date' => $txnDate,
                         'description'      => $desc,
                         'opening_balance'  => 0,
                         'previous_balance' => 0,
@@ -2576,15 +2621,86 @@ class PurchaseController extends Controller
                         'credit_amount'    => 0,
                         'closing_balance'  => 0,
                         'running_balance'  => 0,
-                        'created_at'       => $return->return_date ? \Carbon\Carbon::parse($return->return_date)->setTime(12, 0, 0) : now(),
+                        'created_at'       => $txnTs,
                     ]);
                 }
+            }
 
+            // Safely sync Cash Refund account_ledger_entries & vendor_ledgers offset (ZERO double entry!)
+            $affectedAccountIds = [];
+            if ($changeRefund) {
+                $oldAccEntries = DB::table('account_ledger_entries')
+                    ->where('voucher_type', 'receipt')
+                    ->where('voucher_id', $return->id)
+                    ->where('voucher_no', $return->return_invoice)
+                    ->get();
+
+                foreach ($oldAccEntries as $ae) {
+                    $affectedAccountIds[] = (int)$ae->account_id;
+                }
+
+                if ($oldAccEntries->isNotEmpty()) {
+                    DB::table('account_ledger_entries')
+                        ->whereIn('id', $oldAccEntries->pluck('id')->all())
+                        ->delete();
+                }
+
+                DB::table('vendor_ledgers')
+                    ->where('reference_id', $return->id)
+                    ->where('transaction_type', 'Purchase Return Cash Refund')
+                    ->delete();
+
+                if ($newRefundType === 'cash' && !empty($validatedRefundLines)) {
+                    foreach ($validatedRefundLines as $line) {
+                        $accId = $line['account_id'];
+                        $refAmt = $line['amount'];
+                        $affectedAccountIds[] = $accId;
+
+                        \App\Services\VoucherService::postLedgerEntry(
+                            $accId,
+                            'receipt',
+                            $return->return_invoice,
+                            $return->id,
+                            $txnDate,
+                            "Purchase Return Cash Refund — {$return->return_invoice}",
+                            $refAmt,
+                            0,
+                            auth()->id() ?? 1,
+                            true,
+                            true
+                        );
+                    }
+
+                    if ($vendorId > 0 && $totalRefundPaid > 0) {
+                        VendorLedger::create([
+                            'vendor_id'        => $vendorId,
+                            'branch_id'        => $branchId,
+                            'admin_or_user_id' => auth()->id() ?? 1,
+                            'transaction_type' => 'Purchase Return Cash Refund',
+                            'reference_id'     => $return->id,
+                            'transaction_date' => $txnDate,
+                            'description'      => "Purchase Return Cash Refund #{$return->return_invoice}",
+                            'opening_balance'  => 0,
+                            'previous_balance' => 0,
+                            'debit_amount'     => 0,
+                            'credit_amount'    => $totalRefundPaid,
+                            'closing_balance'  => 0,
+                            'running_balance'  => 0,
+                            'created_at'       => $txnTs,
+                        ]);
+                    }
+                }
+            }
+
+            if ($vendorId > 0) {
                 $this->recalculateLedgerBalances($vendorId);
+            }
+            foreach (array_unique($affectedAccountIds) as $accId) {
+                \App\Models\AccountLedgerEntry::recalculateRunningBalance($accId);
             }
 
             DB::commit();
-            return redirect()->route('purchase.return.index')->with('success', "Purchase Return #{$return->return_invoice} rates & Vendor Ledger updated successfully.");
+            return redirect()->route('purchase.return.index')->with('success', "Purchase Return #{$return->return_invoice} rates, refund settlement & ledgers updated successfully.");
         } catch (\Exception $e) {
             DB::rollBack();
             return back()->withInput()->with('error', 'Failed to update purchase return: ' . $e->getMessage());
