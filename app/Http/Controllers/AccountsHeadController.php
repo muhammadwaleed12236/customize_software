@@ -1159,6 +1159,10 @@ class AccountsHeadController extends Controller
                     $q->where('sales.branch_id', $branchId)
                       ->orWhere('sales_returns.branch_id', $branchId);
                 })
+                ->where(function ($q) {
+                    $q->whereNull('sales_returns.refund_type')
+                      ->orWhere('sales_returns.refund_type', '!=', 'credit');
+                })
                 ->where(function($q) {
                     $q->where('sales_returns.cash', '>', 0)
                       ->orWhere(function($sq) {

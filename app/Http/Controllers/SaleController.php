@@ -4818,11 +4818,17 @@ public function finddc($invoice)
             $newTimestamp = $parsedDate->isToday() ? now() : $parsedDate->setTime(12, 0, 0);
             $newDateOnly  = $newTimestamp->toDateString();
 
-            // 1. Update SalesReturn timestamps (and refund_type if admin is changing it)
+            // 1. Update SalesReturn timestamps (and refund_type / cash if admin is changing it)
             $saleReturn->created_at = $newTimestamp;
             $saleReturn->updated_at = now();
             if ($changeRefund) {
                 $saleReturn->refund_type = $newRefundType;
+                if ($newRefundType === 'credit') {
+                    $saleReturn->cash = 0;
+                    $saleReturn->card = 0;
+                } else {
+                    $saleReturn->cash = $totalRefundPaid;
+                }
             }
             $saleReturn->save();
 
