@@ -2473,6 +2473,124 @@ class PurchaseController extends Controller
         return view('admin_panel.purchase.purchase_return.index', compact('returns'));
     }
 
+    public function editPurchaseReturn($id)
+    {
+        $isAdmin = Auth::check() && Auth::user()->hasAnyRole(['super admin', 'Super Admin', 'admin', 'Admin']);
+        if (!$isAdmin) {
+            abort(403, 'Only Admin / Super Admin can edit purchase return rates.');
+        }
+
+        $return = \App\Models\PurchaseReturn::with(['vendor', 'warehouse', 'purchase', 'items.product'])->findOrFail($id);
+        return view('admin_panel.purchase.purchase_return.edit', compact('return'));
+    }
+
+    public function updatePurchaseReturn(Request $request, $id)
+    {
+        $isAdmin = Auth::check() && Auth::user()->hasAnyRole(['super admin', 'Super Admin', 'admin', 'Admin']);
+        if (!$isAdmin) {
+            abort(403, 'Only Admin / Super Admin can edit purchase return rates.');
+        }
+
+        $request->validate([
+            'items'          => 'required|array|min:1',
+            'items.*.price'  => 'required|numeric|min:0',
+            'items.*.disc'   => 'nullable|numeric|min:0',
+            'extra_discount' => 'nullable|numeric|min:0',
+            'remarks'        => 'nullable|string|max:500',
+        ]);
+
+        $return = \App\Models\PurchaseReturn::with(['items', 'purchase'])->findOrFail($id);
+
+        DB::beginTransaction();
+        try {
+            $subtotal = 0.0;
+            $totalItemDiscount = 0.0;
+            $itemInputs = $request->input('items', []);
+
+            foreach ($return->items as $item) {
+                $inp = $itemInputs[$item->id] ?? null;
+                if ($inp === null) {
+                    $subtotal += ((float)$item->price * (float)$item->qty);
+                    $totalItemDiscount += (float)$item->item_discount;
+                    continue;
+                }
+
+                $price = max(0.0, (float)($inp['price'] ?? 0));
+                $disc  = max(0.0, (float)($inp['disc'] ?? 0));
+                $qty   = (float)$item->qty;
+                $lineTotal = max(0.0, ($price * $qty) - $disc);
+
+                $item->price         = $price;
+                $item->item_discount = $disc;
+                $item->line_total    = $lineTotal;
+                $item->save();
+
+                $subtotal += ($price * $qty);
+                $totalItemDiscount += $disc;
+            }
+
+            $extraDiscount = max(0.0, (float)$request->input('extra_discount', 0));
+            $netAmount = max(0.0, ($subtotal - $totalItemDiscount) - $extraDiscount);
+            $paid = (float)($return->paid ?? 0);
+
+            $return->bill_amount    = $subtotal;
+            $return->item_discount  = $totalItemDiscount;
+            $return->extra_discount = $extraDiscount;
+            $return->net_amount     = $netAmount;
+            $return->balance        = max(0.0, $netAmount - $paid);
+            if ($request->has('remarks')) {
+                $return->remarks = $request->input('remarks');
+            }
+            $return->save();
+
+            // Update existing Vendor Ledger credit_note row in-place (ZERO double entry!)
+            $vendorId = (int)$return->vendor_id;
+            if ($vendorId > 0) {
+                $ledgerRow = VendorLedger::where('vendor_id', $vendorId)
+                    ->where('transaction_type', 'credit_note')
+                    ->where('reference_id', $return->id)
+                    ->whereNull('deleted_at')
+                    ->first();
+
+                if ($ledgerRow) {
+                    $ledgerRow->debit_amount = $netAmount;
+                    $ledgerRow->credit_amount = 0;
+                    $ledgerRow->save();
+                } else {
+                    $branchId = $return->purchase?->branch_id ?? Auth::user()->branch_id ?? 1;
+                    $desc = $return->purchase
+                        ? "Purchase Return Invoice #{$return->return_invoice} against Purchase Invoice #{$return->purchase->invoice_no}"
+                        : "Direct Purchase Return #{$return->return_invoice}";
+
+                    VendorLedger::create([
+                        'vendor_id'        => $vendorId,
+                        'branch_id'        => $branchId,
+                        'admin_or_user_id' => auth()->id() ?? 1,
+                        'transaction_type' => 'credit_note',
+                        'reference_id'     => $return->id,
+                        'transaction_date' => $return->return_date ?? now()->toDateString(),
+                        'description'      => $desc,
+                        'opening_balance'  => 0,
+                        'previous_balance' => 0,
+                        'debit_amount'     => $netAmount,
+                        'credit_amount'    => 0,
+                        'closing_balance'  => 0,
+                        'running_balance'  => 0,
+                        'created_at'       => $return->return_date ? \Carbon\Carbon::parse($return->return_date)->setTime(12, 0, 0) : now(),
+                    ]);
+                }
+
+                $this->recalculateLedgerBalances($vendorId);
+            }
+
+            DB::commit();
+            return redirect()->route('purchase.return.index')->with('success', "Purchase Return #{$return->return_invoice} rates & Vendor Ledger updated successfully.");
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return back()->withInput()->with('error', 'Failed to update purchase return: ' . $e->getMessage());
+        }
+    }
+
     /**
      * Direct Purchase Return form (without invoice reference), mirroring Direct Sale Return.
      */

@@ -74,6 +74,9 @@
                             <th>Extra Discount</th>
                             <th>Net Return</th>
                             <th>Remarks</th>
+                            @if(Auth::check() && Auth::user()->hasAnyRole(['super admin', 'Super Admin', 'admin', 'Admin']))
+                                <th>Action</th>
+                            @endif
                         </tr>
                     </thead>
                     <tbody class="text-center">
@@ -103,6 +106,13 @@
                             <td class="text-muted small text-start" style="max-width: 150px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">
                                 {{ $return->remarks ?? 'N/A' }}
                             </td>
+                            @if(Auth::check() && Auth::user()->hasAnyRole(['super admin', 'Super Admin', 'admin', 'Admin']))
+                                <td>
+                                    <a href="{{ route('purchase.return.edit', $return->id) }}" class="btn btn-sm btn-warning fw-bold" style="font-size: 11px; white-space: nowrap;">
+                                        <i class="fa fa-edit me-1"></i> Edit Rate
+                                    </a>
+                                </td>
+                            @endif
                         </tr>
                         @endforeach
                     </tbody>

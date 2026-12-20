@@ -408,6 +408,8 @@ Route::get('/check-product-name', [ProductController::class, 'checkProductName']
     Route::post('/purchase/{id}/pay', [PurchaseController::class, 'payPurchase'])->middleware('permission:purchase.create|purchase.edit')->name('purchase.pay');
 
     Route::get('purchase/return', [PurchaseController::class, 'purchaseReturnIndex'])->middleware('permission:purchase.return.view')->name('purchase.return.index');
+    Route::get('purchase/return/{id}/edit', [PurchaseController::class, 'editPurchaseReturn'])->middleware('permission:purchase.return.view|purchase.return.edit')->name('purchase.return.edit');
+    Route::put('purchase/return/{id}', [PurchaseController::class, 'updatePurchaseReturn'])->middleware('permission:purchase.return.view|purchase.return.edit')->name('purchase.return.update');
     Route::get('direct-purchase-return/create', [PurchaseController::class, 'createDirectReturn'])->middleware('permission:purchase.return.create')->name('purchase.direct_return.create');
     Route::post('direct-purchase-return/store', [PurchaseController::class, 'storeDirectReturn'])->middleware('permission:purchase.return.create')->name('purchase.direct_return.store');
     Route::get('purchase/return/{id}', [PurchaseController::class, 'showReturnForm'])->middleware('permission:purchase.return.view')->name('purchase.return.show');
