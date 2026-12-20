@@ -101,6 +101,23 @@ class PurchaseRequisitionController extends Controller
                 ]);
             }
 
+            if ($paidAmount > 0 && $accountId) {
+                $account = Account::find($accountId);
+                if ($account) {
+                    $account->opening_balance = (float) ($account->opening_balance ?? 0) - $paidAmount;
+                    $account->save();
+                    \App\Models\AccountLedgerEntry::create([
+                        'account_id'       => $account->id,
+                        'branch_id'        => $req->branch_id,
+                        'transaction_date' => now()->toDateString(),
+                        'description'      => "Paid for Purchase Requisition {$req->req_no}",
+                        'debit'            => 0,
+                        'credit'           => $paidAmount,
+                        'balance'          => $account->opening_balance,
+                    ]);
+                }
+            }
+
             $req->update(['total_amount' => $totalAmount]);
         });
 
@@ -133,6 +150,14 @@ class PurchaseRequisitionController extends Controller
             'approved_at' => now(),
         ]);
         return back()->with('success', "{$req->req_no} cancelled.");
+    }
+
+    public function receiveForm($id)
+    {
+        $requisition = PurchaseRequisition::with(['vendor', 'branch', 'items.product', 'items.variant'])->findOrFail($id);
+        $warehouses = Warehouse::orderBy('warehouse_name')->get();
+        $accounts = Account::orderBy('title')->get();
+        return view('admin_panel.purchase_requisitions.receive', compact('requisition', 'warehouses', 'accounts'));
     }
 
     public function receive(Request $request, $id)
@@ -193,11 +218,28 @@ class PurchaseRequisitionController extends Controller
                     'admin_or_user_id' => Auth::id(),
                     'opening_balance'  => $prev,
                     'previous_balance' => $prev,
-                    'credit'           => $req->total_amount,
-                    'debit'            => $paidAmount,
+                    'credit_amount'    => $req->total_amount,
+                    'debit_amount'     => $paidAmount,
                     'closing_balance'  => $close,
                     'description'      => "Purchase Requisition {$req->req_no} ({$invoiceNo})",
                 ]);
+            }
+
+            if ($paidAmount > 0 && $accountId) {
+                $account = Account::find($accountId);
+                if ($account) {
+                    $account->opening_balance = (float) ($account->opening_balance ?? 0) - $paidAmount;
+                    $account->save();
+                    \App\Models\AccountLedgerEntry::create([
+                        'account_id'       => $account->id,
+                        'branch_id'        => $req->branch_id,
+                        'transaction_date' => now()->toDateString(),
+                        'description'      => "Paid for Purchase Requisition {$req->req_no}",
+                        'debit'            => 0,
+                        'credit'           => $paidAmount,
+                        'balance'          => $account->opening_balance,
+                    ]);
+                }
             }
 
             $req->update([

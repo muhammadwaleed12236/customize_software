@@ -1556,8 +1556,8 @@ class SaleController extends Controller
                             'admin_or_user_id' => auth()->id(),
                             'opening_balance'  => $vPrev,
                             'previous_balance' => $vPrev,
-                            'debit'            => $saleAmount,
-                            'credit'           => $totalReceipts,
+                            'debit_amount'     => $saleAmount,
+                            'credit_amount'    => $totalReceipts,
                             'closing_balance'  => $vClose,
                             'description'      => 'Sale to Vendor',
                         ]);

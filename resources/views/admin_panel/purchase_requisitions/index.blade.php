@@ -66,9 +66,9 @@
                                                     </form>
                                                 @endif
                                                 @if(in_array($req->status, ['pending', 'accepted']))
-                                                    <button type="button" class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#receiveModal{{ $req->id }}">
+                                                    <a href="{{ route('purchase.requisitions.receive.form', $req->id) }}" class="btn btn-sm btn-success">
                                                         Received (OK)
-                                                    </button>
+                                                    </a>
                                                     <form action="{{ route('purchase.requisitions.cancel', $req->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Cancel this requisition?')">
                                                         @csrf
                                                         <button type="submit" class="btn btn-sm btn-danger">Cancel</button>
@@ -77,52 +77,56 @@
                                             @endcan
                                         </td>
                                     </tr>
-
-                                    {{-- Receive Modal --}}
-                                    <div class="modal fade" id="receiveModal{{ $req->id }}" tabindex="-1">
-                                        <div class="modal-dialog">
-                                            <form action="{{ route('purchase.requisitions.receive', $req->id) }}" method="POST" class="modal-content">
-                                                @csrf
-                                                <div class="modal-header bg-success text-white">
-                                                    <h6 class="modal-title">Receive Stock — {{ $req->req_no }}</h6>
-                                                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-                                                </div>
-                                                <div class="modal-body">
-                                                    <div class="mb-3">
-                                                        <label class="form-label fw-bold">Destination Location</label>
-                                                        <select name="warehouse_id" class="form-select">
-                                                            <option value="">Shop / Branch Stock</option>
-                                                            @foreach($warehouses as $w)
-                                                                <option value="{{ $w->id }}">{{ $w->warehouse_name }}</option>
-                                                            @endforeach
-                                                        </select>
-                                                    </div>
-                                                    <div class="mb-3">
-                                                        <label class="form-label fw-bold">Paid Amount (Optional - Cash/Spot)</label>
-                                                        <input type="number" step="0.01" min="0" name="paid_amount" class="form-control" value="0">
-                                                    </div>
-                                                    <div class="mb-3">
-                                                        <label class="form-label fw-bold">Payment Account (If Paid)</label>
-                                                        <select name="account_id" class="form-select">
-                                                            <option value="">-- Credit / None --</option>
-                                                            @foreach($accounts as $acc)
-                                                                <option value="{{ $acc->id }}">{{ $acc->title }}</option>
-                                                            @endforeach
-                                                        </select>
-                                                    </div>
-                                                </div>
-                                                <div class="modal-footer">
-                                                    <button type="submit" class="btn btn-success">Confirm Receive & Update Stock</button>
-                                                </div>
-                                            </form>
-                                        </div>
-                                    </div>
                                 @empty
                                     <tr><td colspan="8" class="text-center text-muted py-4">No purchase requisitions found.</td></tr>
                                 @endforelse
                             </tbody>
                         </table>
                     </div>
+
+                    @foreach($requisitions as $req)
+                        @if(in_array($req->status, ['pending', 'accepted']))
+                            <div class="modal fade" id="receiveModal{{ $req->id }}" tabindex="-1">
+                                <div class="modal-dialog">
+                                    <form action="{{ route('purchase.requisitions.receive', $req->id) }}" method="POST" class="modal-content">
+                                        @csrf
+                                        <div class="modal-header bg-success text-white">
+                                            <h6 class="modal-title">Receive Stock — {{ $req->req_no }}</h6>
+                                            <button type="button" class="close text-white" data-dismiss="modal">&times;</button>
+                                        </div>
+                                        <div class="modal-body">
+                                            <div class="mb-3">
+                                                <label class="form-label fw-bold">Destination Location</label>
+                                                <select name="warehouse_id" class="form-control">
+                                                    <option value="">Shop / Branch Stock</option>
+                                                    @foreach($warehouses as $w)
+                                                        <option value="{{ $w->id }}">{{ $w->warehouse_name }}</option>
+                                                    @endforeach
+                                                </select>
+                                            </div>
+                                            <div class="mb-3">
+                                                <label class="form-label fw-bold">Paid Amount (Optional - Cash/Spot)</label>
+                                                <input type="number" step="0.01" min="0" name="paid_amount" class="form-control" value="0">
+                                            </div>
+                                            <div class="mb-3">
+                                                <label class="form-label fw-bold">Payment Account (If Paid)</label>
+                                                <select name="account_id" class="form-control">
+                                                    <option value="">-- Credit / None --</option>
+                                                    @foreach($accounts as $acc)
+                                                        <option value="{{ $acc->id }}">{{ $acc->title }}</option>
+                                                    @endforeach
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="modal-footer">
+                                            <button type="button" class="btn btn-secondary" data-dismiss="modal">Close</button>
+                                            <button type="submit" class="btn btn-success">Confirm Receive & Update Stock</button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
+                        @endif
+                    @endforeach
                 </div>
             </div>
         </div>

@@ -24,18 +24,14 @@
                                 <label class="form-label fw-bold">Date</label>
                                 <input type="date" name="req_date" class="form-control" value="{{ date('Y-m-d') }}" required>
                             </div>
-                            <div class="col-md-3">
-                                <label class="form-label fw-bold">Vendor (Optional)</label>
-                                <select name="vendor_id" class="form-select select2">
-                                    <option value="">-- Local / Market Vendor --</option>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold">Vendor</label>
+                                <select name="vendor_id" class="form-select select2" required>
+                                    <option value="">-- Select Vendor --</option>
                                     @foreach($vendors as $v)
                                         <option value="{{ $v->id }}">{{ $v->name }}</option>
                                     @endforeach
                                 </select>
-                            </div>
-                            <div class="col-md-3">
-                                <label class="form-label fw-bold">Local Vendor / Market Name</label>
-                                <input type="text" name="local_vendor_name" class="form-control" placeholder="e.g. Saddar Market">
                             </div>
                         </div>
 
@@ -86,9 +82,17 @@
         document.getElementById('addReqRow').addEventListener('click', function () {
             const tbody = document.querySelector('#reqItemsTable tbody');
             const firstRow = tbody.querySelector('tr');
+            if (window.jQuery && $.fn.select2) {
+                $(firstRow).find('select.select2').select2('destroy');
+            }
             const newRow = firstRow.cloneNode(true);
             newRow.querySelectorAll('input').forEach(i => i.value = i.classList.contains('req-qty') ? '1' : '0');
+            newRow.querySelectorAll('select').forEach(s => s.selectedIndex = 0);
             tbody.appendChild(newRow);
+            if (window.jQuery && $.fn.select2) {
+                $(firstRow).find('select.select2').select2({ width: '100%' });
+                $(newRow).find('select.select2').select2({ width: '100%' });
+            }
         });
         document.addEventListener('click', function (e) {
             if (e.target.classList.contains('remove-row')) {

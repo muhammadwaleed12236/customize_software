@@ -421,6 +421,7 @@ Route::get('/check-product-name', [ProductController::class, 'checkProductName']
         Route::post('/store', [App\Http\Controllers\PurchaseRequisitionController::class, 'store'])->middleware('permission:purchase.requisition.create')->name('purchase.requisitions.store');
         Route::post('/{id}/accept', [App\Http\Controllers\PurchaseRequisitionController::class, 'accept'])->middleware('permission:purchase.requisition.approve')->name('purchase.requisitions.accept');
         Route::post('/{id}/cancel', [App\Http\Controllers\PurchaseRequisitionController::class, 'cancel'])->middleware('permission:purchase.requisition.approve')->name('purchase.requisitions.cancel');
+        Route::get('/{id}/receive', [App\Http\Controllers\PurchaseRequisitionController::class, 'receiveForm'])->middleware('permission:purchase.requisition.approve')->name('purchase.requisitions.receive.form');
         Route::post('/{id}/receive', [App\Http\Controllers\PurchaseRequisitionController::class, 'receive'])->middleware('permission:purchase.requisition.approve')->name('purchase.requisitions.receive');
         Route::get('/{id}/print', [App\Http\Controllers\PurchaseRequisitionController::class, 'print'])->middleware('permission:purchase.requisition.view')->name('purchase.requisitions.print');
     });

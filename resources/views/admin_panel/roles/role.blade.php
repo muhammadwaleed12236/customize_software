@@ -1026,6 +1026,18 @@
                                             <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="sale.view.all" id="quickPermSaleViewAll">
                                             <span class="fw-bold text-dark small">View All Sales</span>
                                         </label>
+                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
+                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="purchase.requisition.view" id="quickPermReqView">
+                                            <span class="fw-bold text-dark small">Requisition View</span>
+                                        </label>
+                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
+                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="purchase.requisition.create" id="quickPermReqCreate">
+                                            <span class="fw-bold text-dark small">Requisition Create</span>
+                                        </label>
+                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
+                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="purchase.requisition.approve" id="quickPermReqApprove">
+                                            <span class="fw-bold text-dark small">Requisition Approve</span>
+                                        </label>
                                     </div>
                                 </div>
                                 <!-- Search and Controls -->
