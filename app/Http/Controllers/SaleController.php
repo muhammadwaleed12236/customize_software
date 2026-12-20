@@ -4128,6 +4128,7 @@ public function finddc($invoice)
             $saleReturn->change              = $request->change;
             $saleReturn->total_items         = $total_items;
             $saleReturn->return_note         = $request->return_note;
+            $saleReturn->refund_type         = ($request->input('refund_type') === 'cash') ? 'cash' : 'credit';
             $saleReturn->created_at          = $returnTimestamp;
             $saleReturn->updated_at          = $returnTimestamp;
             $saleReturn->save();
@@ -4513,6 +4514,7 @@ public function finddc($invoice)
             $saleReturn->change              = 0;
             $saleReturn->total_items         = $total_items;
             $saleReturn->return_note         = $request->return_note;
+            $saleReturn->refund_type         = ($request->input('refund_type') === 'cash') ? 'cash' : 'credit';
             $saleReturn->created_at          = $returnTimestamp;
             $saleReturn->updated_at          = $returnTimestamp;
             $saleReturn->save();
@@ -4698,13 +4700,50 @@ public function finddc($invoice)
             ? Carbon::parse($saleReturn->sale->created_at)->format('d-m-Y') 
             : null;
 
-        return view('admin_panel.sale.return.edit', compact('saleReturn', 'items', 'saleDate', 'saleDateFormatted'));
+        $isAdmin = Auth::check() && Auth::user()->hasAnyRole(['super admin', 'Super Admin', 'admin', 'Admin']);
+        $returnBranchId = $saleReturn->branch_id ?: ($saleReturn->sale?->branch_id ?: (Auth::user()->branch_id ?? null));
+        $accounts = self::getCashBankAccountsQuery($returnBranchId)->get();
+
+        $retRef = $saleReturn->reference ?? '';
+        $existingRefunds = DB::table('account_ledger_entries')
+            ->where('voucher_type', 'payment')
+            ->where('voucher_id', $saleReturn->id)
+            ->where(function ($q) use ($saleReturn, $retRef) {
+                $q->where('voucher_no', 'RET-' . $saleReturn->id)
+                  ->orWhere('voucher_no', 'DSR-' . $saleReturn->id);
+                if (!empty($retRef)) {
+                    $q->orWhere('voucher_no', $retRef);
+                }
+            })
+            ->select('id', 'account_id', 'credit as amount')
+            ->get();
+
+        $hasCustomerRefundRow = DB::table('customer_ledgers')
+            ->where('reference_id', $saleReturn->id)
+            ->whereIn('transaction_type', ['Sale Return Refund', 'Sale Return Cash Refund'])
+            ->exists();
+
+        $currentRefundType = ($existingRefunds->isNotEmpty() || $hasCustomerRefundRow || $saleReturn->refund_type === 'cash')
+            ? 'cash'
+            : 'credit';
+
+        return view('admin_panel.sale.return.edit', compact(
+            'saleReturn',
+            'items',
+            'saleDate',
+            'saleDateFormatted',
+            'isAdmin',
+            'accounts',
+            'existingRefunds',
+            'currentRefundType'
+        ));
     }
 
     public function updateSaleReturn(Request $request, $id)
     {
         $request->validate([
             'return_date' => 'required|date',
+            'refund_type' => 'nullable|in:credit,cash',
         ]);
 
         $saleReturn = SalesReturn::with('sale.customer')->findOrFail($id);
@@ -4713,6 +4752,43 @@ public function finddc($invoice)
             $branchId = (int) (Auth::user()->branch_id ?? 0);
             if ($saleReturn->sale && (int)$saleReturn->sale->branch_id !== $branchId) {
                 abort(403, 'Unauthorized access to this sale return.');
+            }
+        }
+
+        $isAdmin = Auth::check() && Auth::user()->hasAnyRole(['super admin', 'Super Admin', 'admin', 'Admin']);
+        $changeRefund = $isAdmin && $request->filled('refund_type');
+        $newRefundType = $changeRefund ? $request->input('refund_type') : null;
+
+        // Pre-validate cash refund inputs before modifying any records
+        $validatedRefundLines = [];
+        $totalRefundPaid = 0.0;
+        if ($changeRefund && $newRefundType === 'cash') {
+            $refundAccountIds = $request->input('refund_account_id', []);
+            $refundAmounts    = $request->input('refund_amount', []);
+            foreach ($refundAccountIds as $i => $accountId) {
+                $amt = (float) ($refundAmounts[$i] ?? 0);
+                if (!empty($accountId) && $amt > 0) {
+                    $validatedRefundLines[] = [
+                        'account_id' => (int) $accountId,
+                        'amount'     => $amt,
+                    ];
+                    $totalRefundPaid += $amt;
+                }
+            }
+            if (empty($validatedRefundLines) || $totalRefundPaid <= 0) {
+                $errorMsg = 'Please select at least one Cash/Bank account and enter a valid refund amount.';
+                if ($request->ajax() || $request->wantsJson()) {
+                    return response()->json(['success' => false, 'message' => $errorMsg], 422);
+                }
+                return back()->withInput()->with('error', $errorMsg);
+            }
+            $maxAllowed = (float) $saleReturn->total_net;
+            if ($totalRefundPaid > $maxAllowed + 0.01) {
+                $errorMsg = 'Total cash refund (Rs. ' . number_format($totalRefundPaid, 2) . ') cannot exceed the net return total (Rs. ' . number_format($maxAllowed, 2) . ').';
+                if ($request->ajax() || $request->wantsJson()) {
+                    return response()->json(['success' => false, 'message' => $errorMsg], 422);
+                }
+                return back()->withInput()->with('error', $errorMsg);
             }
         }
 
@@ -4742,9 +4818,12 @@ public function finddc($invoice)
             $newTimestamp = $parsedDate->isToday() ? now() : $parsedDate->setTime(12, 0, 0);
             $newDateOnly  = $newTimestamp->toDateString();
 
-            // 1. Update SalesReturn timestamps (only date is modified)
+            // 1. Update SalesReturn timestamps (and refund_type if admin is changing it)
             $saleReturn->created_at = $newTimestamp;
             $saleReturn->updated_at = now();
+            if ($changeRefund) {
+                $saleReturn->refund_type = $newRefundType;
+            }
             $saleReturn->save();
 
             // 2. Update stock movements to reflect return date in cardex/ledgers
@@ -4756,30 +4835,14 @@ public function finddc($invoice)
                     'updated_at' => $newTimestamp,
                 ]);
 
-            // 3. Update customer ledger entries & recalculate running balances
-            DB::table('customer_ledgers')
-                ->where('reference_id', $saleReturn->id)
-                ->whereIn('transaction_type', ['Sale Return', 'Sale Return Refund'])
-                ->update([
-                    'created_at' => $newTimestamp,
-                    'updated_at' => $newTimestamp,
-                ]);
-
-            $customerId = $saleReturn->customer ?: ($saleReturn->sale ? $saleReturn->sale->customer_id : null);
-            if ($customerId && is_numeric($customerId)) {
-                \App\Services\VoucherService::recalculateCustomerLedger((int)$customerId);
-            }
-
-            // 4. Update account ledger entries if cash refund was issued & recalculate running balances
+            // 3. Find existing account ledger entries strictly linked to this SaleReturn
             $retRef = $saleReturn->reference ?? '';
             $accEntries = DB::table('account_ledger_entries')
                 ->where('voucher_type', 'payment')
                 ->where('voucher_id', $saleReturn->id)
                 ->where(function ($q) use ($saleReturn, $retRef) {
                     $q->where('voucher_no', 'RET-' . $saleReturn->id)
-                      ->orWhere('voucher_no', 'DSR-' . $saleReturn->id)
-                      ->orWhere('voucher_no', 'like', 'RET-%')
-                      ->orWhere('voucher_no', 'like', 'DSR-%');
+                      ->orWhere('voucher_no', 'DSR-' . $saleReturn->id);
                     if (!empty($retRef)) {
                         $q->orWhere('voucher_no', $retRef);
                     }
@@ -4788,14 +4851,98 @@ public function finddc($invoice)
 
             $affectedAccountIds = [];
             foreach ($accEntries as $ae) {
-                $affectedAccountIds[] = (int)$ae->account_id;
-                DB::table('account_ledger_entries')
-                    ->where('id', $ae->id)
+                $affectedAccountIds[] = (int) $ae->account_id;
+            }
+
+            $customerId = $saleReturn->customer_id ?: ($saleReturn->customer ?: ($saleReturn->sale ? $saleReturn->sale->customer_id : null));
+            $voucherNo  = !empty($retRef) ? $retRef : (($saleReturn->is_direct ? 'DSR-' : 'RET-') . $saleReturn->id);
+
+            // 4. Update base credit note date & handle refund type switch safely (no double entries)
+            if ($changeRefund) {
+                // Keep base Credit Note untouched, only sync its date
+                DB::table('customer_ledgers')
+                    ->where('reference_id', $saleReturn->id)
+                    ->whereIn('transaction_type', ['Sale Return', 'Direct Sale Return'])
                     ->update([
-                        'transaction_date' => $newDateOnly,
-                        'created_at'       => $newTimestamp,
-                        'updated_at'       => $newTimestamp,
+                        'created_at' => $newTimestamp,
+                        'updated_at' => $newTimestamp,
                     ]);
+
+                // Delete OLD refund entries from BOTH customer_ledgers and account_ledger_entries
+                DB::table('customer_ledgers')
+                    ->where('reference_id', $saleReturn->id)
+                    ->whereIn('transaction_type', ['Sale Return Refund', 'Sale Return Cash Refund'])
+                    ->delete();
+
+                if ($accEntries->isNotEmpty()) {
+                    DB::table('account_ledger_entries')
+                        ->whereIn('id', $accEntries->pluck('id')->all())
+                        ->delete();
+                }
+
+                // Re-post fresh entries if new refund type is Cash Refund
+                if ($newRefundType === 'cash' && !empty($validatedRefundLines)) {
+                    foreach ($validatedRefundLines as $line) {
+                        $accId = $line['account_id'];
+                        $refAmt = $line['amount'];
+                        $affectedAccountIds[] = $accId;
+
+                        \App\Services\VoucherService::postLedgerEntry(
+                            $accId,
+                            'payment',
+                            $voucherNo,
+                            $saleReturn->id,
+                            $newDateOnly,
+                            'Sale Return Cash Refund — ' . $voucherNo,
+                            0,
+                            $refAmt,
+                            auth()->id() ?? 1,
+                            true,
+                            true
+                        );
+                    }
+
+                    if ($customerId && is_numeric($customerId) && $totalRefundPaid > 0) {
+                        CustomerLedger::create([
+                            'customer_id'      => (int) $customerId,
+                            'transaction_type' => 'Sale Return Refund',
+                            'reference_id'     => $saleReturn->id,
+                            'description'      => 'Sale Return Cash Refund — ' . $voucherNo,
+                            'admin_or_user_id' => auth()->id() ?? 1,
+                            'previous_balance' => 0,
+                            'total_debit'      => $totalRefundPaid,
+                            'total_credit'     => 0,
+                            'closing_balance'  => 0,
+                            'opening_balance'  => 0,
+                            'created_at'       => $newTimestamp,
+                            'updated_at'       => $newTimestamp,
+                        ]);
+                    }
+                }
+            } else {
+                // Date-only update (non-admin or refund_type not submitted)
+                DB::table('customer_ledgers')
+                    ->where('reference_id', $saleReturn->id)
+                    ->whereIn('transaction_type', ['Sale Return', 'Direct Sale Return', 'Sale Return Refund', 'Sale Return Cash Refund'])
+                    ->update([
+                        'created_at' => $newTimestamp,
+                        'updated_at' => $newTimestamp,
+                    ]);
+
+                foreach ($accEntries as $ae) {
+                    DB::table('account_ledger_entries')
+                        ->where('id', $ae->id)
+                        ->update([
+                            'transaction_date' => $newDateOnly,
+                            'created_at'       => $newTimestamp,
+                            'updated_at'       => $newTimestamp,
+                        ]);
+                }
+            }
+
+            // 5. Recalculate customer & all affected account running balances chronologically
+            if ($customerId && is_numeric($customerId)) {
+                \App\Services\VoucherService::recalculateCustomerLedger((int)$customerId);
             }
 
             foreach (array_unique($affectedAccountIds) as $accId) {
@@ -4804,15 +4951,19 @@ public function finddc($invoice)
 
             DB::commit();
 
+            $successMsg = $changeRefund
+                ? 'Sale return updated successfully (Date & Refund Type synced).'
+                : 'Sale return date updated successfully.';
+
             if ($request->ajax() || $request->wantsJson()) {
                 return response()->json([
                     'success'  => true,
-                    'message'  => 'Sale return date updated successfully.',
+                    'message'  => $successMsg,
                     'new_date' => $newTimestamp->format('d-m-Y'),
                 ]);
             }
 
-            return redirect()->route('sale.returns.index')->with('success', 'Sale return date updated successfully.');
+            return redirect()->route('sale.returns.index')->with('success', $successMsg);
 
         } catch (\Exception $e) {
             DB::rollBack();
