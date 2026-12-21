@@ -734,6 +734,31 @@ Route::get('/dc-find/{invoice}', [SaleController::class, 'finddc'])
     Route::post('/store-narration-ajax', [VoucherController::class, 'storeNarrationAjax'])->name('store.narration.ajax');
 
 
+    // Employee Receipt Vouchers (Field Recovery & Personal Ledger)
+    Route::prefix('employee-receipts')->group(function () {
+        Route::get('/', [App\Http\Controllers\EmployeeReceiptVoucherController::class, 'index'])
+            ->middleware('permission:employee.receipt.view|employee.receipt.create|employee.receipt.post')
+            ->name('employee.receipts.index');
+        Route::get('/create', [App\Http\Controllers\EmployeeReceiptVoucherController::class, 'create'])
+            ->middleware('permission:employee.receipt.create')
+            ->name('employee.receipts.create');
+        Route::post('/store', [App\Http\Controllers\EmployeeReceiptVoucherController::class, 'store'])
+            ->middleware('permission:employee.receipt.create')
+            ->name('employee.receipts.store');
+        Route::post('/{id}/post', [App\Http\Controllers\EmployeeReceiptVoucherController::class, 'post'])
+            ->middleware('permission:employee.receipt.post')
+            ->name('employee.receipts.post');
+        Route::post('/{id}/reject', [App\Http\Controllers\EmployeeReceiptVoucherController::class, 'reject'])
+            ->middleware('permission:employee.receipt.post')
+            ->name('employee.receipts.reject');
+        Route::get('/ledger', [App\Http\Controllers\EmployeeReceiptVoucherController::class, 'ledger'])
+            ->middleware('permission:employee.receipt.view|employee.receipt.create|employee.receipt.post')
+            ->name('employee.receipts.ledger');
+        Route::get('/{id}/print', [App\Http\Controllers\EmployeeReceiptVoucherController::class, 'print'])
+            ->middleware('permission:employee.receipt.view|employee.receipt.create|employee.receipt.post')
+            ->name('employee.receipts.print');
+    });
+
     Route::get('/all-recepit-vochers', [VoucherController::class, 'all_recepit_vochers'])->middleware('permission:receipts.voucher.view')->name('all-recepit-vochers');
     Route::get('/recepit-vochers', [VoucherController::class, 'recepit_vochers'])->middleware('permission:receipts.voucher.view')->name('recepit-vochers');
     Route::post('/recepit/vochers/stote', [VoucherController::class, 'store_rec_vochers'])->middleware('permission:receipts.voucher.create')->name('recepit.vochers.store');

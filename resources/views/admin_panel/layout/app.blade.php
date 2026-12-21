@@ -987,7 +987,7 @@
                         </li>
 
                         <!-- Vouchers Menu -->
-                        @if(Auth::user()->canAny(['voucher.view', 'chart.of.accounts.view', 'narration.view', 'receipts.voucher.view', 'payment.voucher.view', 'expense.voucher.view', 'journal.voucher.view']))
+                        @if(Auth::user()->canAny(['voucher.view', 'chart.of.accounts.view', 'narration.view', 'receipts.voucher.view', 'payment.voucher.view', 'expense.voucher.view', 'journal.voucher.view', 'employee.receipt.view', 'employee.receipt.create', 'employee.receipt.post']))
                         <li class="nav-item">
                             <a href="#" class="nav-link">
                                 <i class="menu_icon feather ft-clipboard"></i>
@@ -1005,6 +1005,9 @@
                                     @can('receipts.voucher.view')
                                     <li><a href="{{ route('all-recepit-vochers') }}"><i class="fa-solid fa-wallet"></i> Receipts Voucher</a></li>
                                     @endcan
+                                    @if(Auth::user()->canAny(['employee.receipt.view', 'employee.receipt.create', 'employee.receipt.post']))
+                                    <li><a href="{{ route('employee.receipts.index') }}"><i class="fas fa-hand-holding-usd text-success"></i> Employee Recovery Vouchers</a></li>
+                                    @endif
                                     @can('payment.voucher.view')
                                     <li><a href="{{ route('all-Payment-vochers') }}"><i class="fa-solid fa-wallet"></i> Payment Voucher</a></li>
                                     @endcan

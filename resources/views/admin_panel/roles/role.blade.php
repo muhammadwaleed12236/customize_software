@@ -1038,6 +1038,22 @@
                                             <input type="checkbox" class="quick-perm-checkbox" name="permissions[]" value="purchase.requisition.approve" id="quickPermReqApprove" style="width:15px; height:15px; cursor:pointer;">
                                             <span class="fw-bold text-dark small">Requisition Approve</span>
                                         </label>
+                                        <label class="d-inline-flex align-items-center m-0" style="cursor:pointer; gap: 6px;">
+                                            <input type="checkbox" class="quick-perm-checkbox" name="permissions[]" value="employee.receipt.view" id="quickPermEmpRecView" style="width:15px; height:15px; cursor:pointer;">
+                                            <span class="fw-bold text-dark small">Emp. Receipt View</span>
+                                        </label>
+                                        <label class="d-inline-flex align-items-center m-0" style="cursor:pointer; gap: 6px;">
+                                            <input type="checkbox" class="quick-perm-checkbox" name="permissions[]" value="employee.receipt.create" id="quickPermEmpRecCreate" style="width:15px; height:15px; cursor:pointer;">
+                                            <span class="fw-bold text-dark small">Emp. Receipt Create</span>
+                                        </label>
+                                        <label class="d-inline-flex align-items-center m-0" style="cursor:pointer; gap: 6px;">
+                                            <input type="checkbox" class="quick-perm-checkbox" name="permissions[]" value="employee.receipt.view.all" id="quickPermEmpRecAll" style="width:15px; height:15px; cursor:pointer;">
+                                            <span class="fw-bold text-dark small">Emp. Receipt View All</span>
+                                        </label>
+                                        <label class="d-inline-flex align-items-center m-0" style="cursor:pointer; gap: 6px;">
+                                            <input type="checkbox" class="quick-perm-checkbox" name="permissions[]" value="employee.receipt.post" id="quickPermEmpRecPost" style="width:15px; height:15px; cursor:pointer;">
+                                            <span class="fw-bold text-dark small">Emp. Receipt Post (Accounts)</span>
+                                        </label>
                                     </div>
                                 </div>
                                 <!-- Search and Controls -->
