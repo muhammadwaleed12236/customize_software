@@ -10,7 +10,7 @@
             font-family: 'Courier New', monospace;
             font-size: 11px;
             color: #000;
-            margin: 0;
+            margin: 0 auto;
             padding: 4mm;
             width: 80mm;
         }

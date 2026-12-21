@@ -10,6 +10,7 @@ use App\Models\CustomerLedger;
 use App\Models\EmployeeLedger;
 use App\Models\EmployeeReceiptVoucher;
 use App\Models\ReceiptsVoucher;
+use App\Models\SalesOfficer;
 use App\Models\User;
 use App\Services\VoucherService;
 use Illuminate\Http\Request;
@@ -75,10 +76,8 @@ class EmployeeReceiptVoucherController extends Controller
         $pendingCount  = (int) (clone $baseSummary)->where('status', 'pending')->count();
         $postedAmount  = (float) (clone $baseSummary)->where('status', 'posted')->sum('amount');
 
-        $employees = $canViewAll
-            ? User::when(!$isSuper && $user?->branch_id, fn($q) => $q->where('branch_id', (int) $user->branch_id))
-                ->orderBy('name')->get()
-            : collect([$user]);
+        $employees = SalesOfficer::when(!$isSuper && $user?->branch_id, fn($q) => $q->where('branch_id', (int) $user->branch_id))
+            ->orderBy('name')->get();
 
         $accounts = SaleController::getCashBankAccountsQuery(!$isSuper ? $user?->branch_id : null)->get();
 
@@ -113,9 +112,7 @@ class EmployeeReceiptVoucherController extends Controller
             ->orderBy('customer_name')
             ->get();
 
-        $employees = $canViewAll
-            ? User::when($branchId, fn($q) => $q->where('branch_id', $branchId))->orderBy('name')->get()
-            : collect([$user]);
+        $employees = SalesOfficer::when($branchId, fn($q) => $q->where('branch_id', $branchId))->orderBy('name')->get();
 
         $nextVoucherNo = EmployeeReceiptVoucher::generateVoucherNo();
 
@@ -367,10 +364,8 @@ class EmployeeReceiptVoucherController extends Controller
         $isSuper    = $this->isSuperAdmin();
         $canViewAll = $this->canViewAll();
 
-        $employees = $canViewAll
-            ? User::when(!$isSuper && $user?->branch_id, fn($q) => $q->where('branch_id', (int) $user->branch_id))
-                ->orderBy('name')->get()
-            : collect([$user]);
+        $employees = SalesOfficer::when(!$isSuper && $user?->branch_id, fn($q) => $q->where('branch_id', (int) $user->branch_id))
+            ->orderBy('name')->get();
 
         $selectedEmployeeId = $canViewAll
             ? ($request->filled('employee_id') && $request->employee_id !== 'all' ? (int) $request->employee_id : null)

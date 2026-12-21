@@ -2541,7 +2541,9 @@ class ReportingController extends Controller
                 ->values()
                 ->toArray();
 
-            if (empty($warehouseBreakdown) && $totalBalance > 0) {
+            if ($warehouseId) {
+                $totalBalance = collect($warehouseBreakdown)->sum('qty');
+            } elseif (empty($warehouseBreakdown) && $totalBalance > 0) {
                 $warehouseBreakdown[] = [
                     'warehouse_id'   => null,
                     'warehouse_name' => 'Shop/Branch',
