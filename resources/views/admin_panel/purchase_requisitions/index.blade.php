@@ -55,8 +55,11 @@
                                             @endif
                                         </td>
                                         <td class="d-flex gap-1 flex-wrap">
-                                            <a href="{{ route('purchase.requisitions.print', $req->id) }}" target="_blank" class="btn btn-sm btn-outline-secondary" title="Print Slip">
-                                                <i class="fas fa-print"></i> Print
+                                            <a href="{{ route('purchase.requisitions.print', $req->id) }}" target="_blank" class="btn btn-sm btn-outline-secondary" title="A4 Print Slip">
+                                                <i class="fas fa-print"></i> A4
+                                            </a>
+                                            <a href="{{ route('purchase.requisitions.print', [$req->id, 'type' => 'thermal']) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="80mm Thermal Print">
+                                                <i class="fas fa-receipt"></i> Thermal
                                             </a>
                                             @can('purchase.requisition.approve')
                                                 @if($req->status === 'pending')

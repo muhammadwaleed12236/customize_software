@@ -236,9 +236,12 @@ class PurchaseRequisitionController extends Controller
         return back()->with('success', "{$req->req_no} received! Stock and Vendor Ledger updated.");
     }
 
-    public function print($id)
+    public function print(Request $request, $id)
     {
         $requisition = PurchaseRequisition::with(['vendor', 'branch', 'creator', 'items.product', 'items.variant'])->findOrFail($id);
+        if ($request->query('type') === 'thermal') {
+            return view('admin_panel.purchase_requisitions.thermal_print', compact('requisition'));
+        }
         return view('admin_panel.purchase_requisitions.print', compact('requisition'));
     }
 }
