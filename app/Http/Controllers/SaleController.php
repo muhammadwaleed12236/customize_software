@@ -2250,6 +2250,13 @@ public function finddc($invoice)
 
     public function index()
     {
+        if (Auth::check() && !Auth::user()->hasRole('super admin') && !Auth::user()->can('sale.view.all')) {
+            if (Auth::user()->can('sale.create')) {
+                return redirect()->route('sale.add');
+            }
+            abort(403, 'You do not have permission to view all sales.');
+        }
+
         // ✅ Eager load booking data to check draft_posted status
         $query = Sale::with([
             'customer.branch', 

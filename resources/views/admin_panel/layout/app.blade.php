@@ -897,8 +897,11 @@
                                 <ul class="submenu-item">
                                     <!-- Sales Section -->
                                     <li><a href="#" style="font-weight: 600; color: #2980b9; padding: 6px 8px; cursor: default;" onclick="return false;"><i class="fas fa-shopping-cart"></i> Sales Orders</a></li>
-                                    @can('sale.view')
+                                    @if(Auth::user()->hasRole('super admin') || Auth::user()->can('sale.view.all'))
                                     <li><a href="{{url('sale')}}"><i class="fas fa-file-invoice"></i> Sales Invoices</a></li>
+                                    @endif
+                                    @can('sale.create')
+                                    <li><a href="{{ route('sale.add') }}"><i class="fas fa-plus-circle text-success"></i> New Sale / POS</a></li>
                                     @endcan
                                     @can('generate Dc.view')
                                     <li><a href="{{url('OutwardGatepass')}}"><i class="fas fa-file-pdf"></i> Create Delivery Challan</a></li>

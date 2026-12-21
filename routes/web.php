@@ -529,7 +529,7 @@ Route::get('/dc-find/{invoice}', [SaleController::class, 'finddc'])
     ->middleware('permission:find Dc.view')
     ->name('sale.find.search');
     Route::get('/sale/search', [SaleController::class, 'search'])->middleware('permission:generate Dc.view')->name('sale.search');
-    Route::get('sale', [SaleController::class, 'index'])->middleware('permission:sale.view')->name('sale.index');
+    Route::get('sale', [SaleController::class, 'index'])->middleware('permission:sale.view.all')->name('sale.index');
     Route::get('sale/create', [SaleController::class, 'addsale'])->middleware('permission:sale.create')->name('sale.add');
     Route::get('sale/settings', [App\Http\Controllers\SaleSettingController::class, 'index'])->name('sale.settings.index');
     Route::post('sale/settings', [App\Http\Controllers\SaleSettingController::class, 'update'])->name('sale.settings.update');
