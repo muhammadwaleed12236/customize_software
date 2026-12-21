@@ -53,11 +53,17 @@ class PurchaseRequisitionController extends Controller
             ->groupBy('branch_id', 'warehouse_id', 'product_id')
             ->get()
             ->mapWithKeys(fn($s) => [($s->branch_id . '_' . ($s->warehouse_id ?: 'shop') . '_' . $s->product_id) => (float)$s->qty]);
+        $branchWarehousesMap = \App\Models\WarehouseStock::whereNotNull('warehouse_id')
+            ->select('branch_id', 'warehouse_id')
+            ->distinct()
+            ->get()
+            ->groupBy('branch_id')
+            ->map(fn($rows) => $rows->pluck('warehouse_id')->values());
 
         $lastId = (int) PurchaseRequisition::max('id') + 1;
         $nextReqNo = 'PR-' . str_pad($lastId, 4, '0', STR_PAD_LEFT);
 
-        return view('admin_panel.purchase_requisitions.create', compact('branches', 'allBranches', 'warehouses', 'vendors', 'products', 'stockMap', 'nextReqNo', 'isSuper'));
+        return view('admin_panel.purchase_requisitions.create', compact('branches', 'allBranches', 'warehouses', 'vendors', 'products', 'stockMap', 'branchWarehousesMap', 'nextReqNo', 'isSuper'));
     }
 
     public function store(Request $request)

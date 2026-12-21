@@ -110,6 +110,8 @@
 <script>
     document.addEventListener('DOMContentLoaded', function () {
         const allVendors = @json($vendors->map(fn($v) => ['id' => $v->id, 'name' => $v->name, 'branch_id' => $v->branch_id]));
+        const allWarehouses = @json($warehouses->map(fn($w) => ['id' => $w->id, 'name' => $w->warehouse_name]));
+        const branchWarehousesMap = @json($branchWarehousesMap ?? []);
         const stockMap   = @json($stockMap ?? []);
         const branchEl   = document.getElementById('reqBranchSelect');
         const vendorEl   = document.getElementById('reqVendorSelect');
@@ -175,7 +177,20 @@
                 refreshAllStockBadges();
             });
         }
-        if (tBranchEl) tBranchEl.addEventListener('change', refreshAllStockBadges);
+        if (tBranchEl) tBranchEl.addEventListener('change', function () {
+            const bid = String(this.value || '');
+            const allowedIds = (branchWarehousesMap[bid] || []).map(String);
+            tWhEl.innerHTML = '<option value="shop">Shop / Branch Stock</option>';
+            allWarehouses.forEach(function (w) {
+                if (!bid || allowedIds.includes(String(w.id))) {
+                    const opt = document.createElement('option');
+                    opt.value = w.id;
+                    opt.textContent = w.name;
+                    tWhEl.appendChild(opt);
+                }
+            });
+            refreshAllStockBadges();
+        });
         if (tWhEl) tWhEl.addEventListener('change', refreshAllStockBadges);
         if (window.jQuery) {
             $(document).on('change', '.req-product-select', refreshAllStockBadges);
