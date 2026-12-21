@@ -22,7 +22,7 @@
                 <div class="col-md-4 mb-2">
                     <div class="card border-0 shadow-sm h-100" style="border-left: 4px solid #f59e0b !important;">
                         <div class="card-body py-3">
-                            <div class="small text-muted font-weight-bold text-uppercase">Pending With Employees</div>
+                            <div class="small text-muted font-weight-bold text-uppercase">Pending With Salesmen</div>
                             <h4 class="mb-0 font-weight-bold text-warning">Rs. {{ number_format($pendingAmount, 2) }}</h4>
                             <small class="text-muted">{{ $pendingCount }} pending voucher(s)</small>
                         </div>
@@ -39,7 +39,7 @@
                 </div>
                 <div class="col-md-4 mb-2 d-flex align-items-center justify-content-md-end" style="gap: 8px;">
                     <a href="{{ route('employee.receipts.ledger') }}" class="btn btn-outline-primary font-weight-bold">
-                        <i class="fas fa-book mr-1"></i> Employee Ledger
+                        <i class="fas fa-book mr-1"></i> Salesman Ledger
                     </a>
                     @can('employee.receipt.create')
                         <a href="{{ route('employee.receipts.create') }}" class="btn btn-success font-weight-bold">
@@ -51,7 +51,7 @@
 
             <div class="card shadow-sm border-0">
                 <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-3">
-                    <h5 class="mb-0"><i class="fas fa-hand-holding-usd mr-2"></i> Employee Receipt Vouchers (Field Recovery)</h5>
+                    <h5 class="mb-0"><i class="fas fa-hand-holding-usd mr-2"></i> Salesman Receipt Vouchers (Field Recovery)</h5>
                 </div>
                 <div class="card-body">
 
@@ -59,9 +59,9 @@
                     <form method="GET" action="{{ route('employee.receipts.index') }}" class="row mb-3">
                         @if($canViewAll)
                             <div class="col-md-3 mb-2">
-                                <label class="small font-weight-bold text-muted mb-1">Employee</label>
+                                <label class="small font-weight-bold text-muted mb-1">Salesman</label>
                                 <select name="employee_id" class="form-control form-control-sm">
-                                    <option value="all">-- All Employees --</option>
+                                    <option value="all">-- All Salesmen --</option>
                                     @foreach($employees as $emp)
                                         <option value="{{ $emp->id }}" {{ request('employee_id') == $emp->id ? 'selected' : '' }}>
                                             {{ $emp->name }}
@@ -99,7 +99,7 @@
                                 <tr>
                                     <th>Voucher #</th>
                                     <th>Date / Time</th>
-                                    <th>Employee</th>
+                                    <th>Salesman</th>
                                     <th>Customer</th>
                                     <th>Mode / Ref</th>
                                     <th class="text-right">Amount (Rs.)</th>
@@ -182,7 +182,7 @@
                                             </div>
                                             <div class="modal-body">
                                                 <div class="bg-light p-2 rounded mb-3 small">
-                                                    <div><strong>Employee:</strong> {{ $v->employee?->name ?? '—' }}</div>
+                                                    <div><strong>Salesman:</strong> {{ $v->employee?->name ?? '—' }}</div>
                                                     <div><strong>Customer:</strong> {{ $v->customer?->customer_name ?? '—' }}</div>
                                                     <div><strong>Amount:</strong> <span class="text-success font-weight-bold">Rs. {{ number_format((float)$v->amount, 2) }}</span> ({{ strtoupper($v->payment_mode) }})</div>
                                                 </div>

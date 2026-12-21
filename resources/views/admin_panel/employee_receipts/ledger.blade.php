@@ -5,7 +5,7 @@
         <div class="container-fluid py-3">
 
             <div class="d-flex justify-content-between align-items-center mb-3">
-                <h4 class="mb-0 font-weight-bold"><i class="fas fa-book mr-2 text-primary"></i> Employee Recovery Ledger</h4>
+                <h4 class="mb-0 font-weight-bold"><i class="fas fa-book mr-2 text-primary"></i> Salesman Recovery Ledger</h4>
                 <a href="{{ route('employee.receipts.index') }}" class="btn btn-sm btn-secondary">
                     <i class="fas fa-arrow-left mr-1"></i> Back to Vouchers
                 </a>
@@ -36,9 +36,9 @@
                     <form method="GET" action="{{ route('employee.receipts.ledger') }}" class="row mb-3">
                         @if($canViewAll)
                             <div class="col-md-3 mb-2">
-                                <label class="small font-weight-bold text-muted mb-1">Employee</label>
+                                <label class="small font-weight-bold text-muted mb-1">Salesman</label>
                                 <select name="employee_id" class="form-control form-control-sm">
-                                    <option value="all">-- All Employees --</option>
+                                    <option value="all">-- All Salesmen --</option>
                                     @foreach($employees as $emp)
                                         <option value="{{ $emp->id }}" {{ $selectedEmployeeId == $emp->id ? 'selected' : '' }}>
                                             {{ $emp->name }}
@@ -67,7 +67,7 @@
                                 <tr>
                                     <th>#</th>
                                     <th>Date</th>
-                                    <th>Employee</th>
+                                    <th>Salesman</th>
                                     <th>Type</th>
                                     <th>Description</th>
                                     <th class="text-right">Collected (Dr)</th>

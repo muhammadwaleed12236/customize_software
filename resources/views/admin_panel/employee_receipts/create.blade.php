@@ -5,7 +5,7 @@
         <div class="container-fluid py-3">
             <div class="card shadow-sm border-0 mx-auto" style="max-width: 900px;">
                 <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-3">
-                    <h5 class="mb-0"><i class="fas fa-plus-circle mr-2"></i> New Employee Recovery Voucher ({{ $nextVoucherNo }})</h5>
+                    <h5 class="mb-0"><i class="fas fa-plus-circle mr-2"></i> New Salesman Recovery Voucher ({{ $nextVoucherNo }})</h5>
                     <a href="{{ route('employee.receipts.index') }}" class="btn btn-sm btn-light">Back to List</a>
                 </div>
                 <div class="card-body">
@@ -42,7 +42,7 @@
                             @endif
 
                             <div class="col-md-4 form-group">
-                                <label class="font-weight-bold small">Employee (Recovery By) *</label>
+                                <label class="font-weight-bold small">Salesman (Recovery By) *</label>
                                 @if($canViewAll)
                                     <select name="employee_id" class="form-control select2" required>
                                         @foreach($employees as $emp)

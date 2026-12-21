@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Employee Recovery Receipt - {{ $voucher->voucher_no }}</title>
+    <title>Salesman Recovery Receipt - {{ $voucher->voucher_no }}</title>
     <style>
         @page { size: A4; margin: 0; }
         body { font-family: 'Segoe UI', Arial, sans-serif; font-size: 13px; color: #1e293b; margin: 0; padding: 15mm; }
@@ -27,7 +27,7 @@
         <div class="header">
             <div>
                 <h1 class="title">{{ $voucher->branch?->name ?? 'PROWAVE ERP' }}</h1>
-                <div style="font-size:12px; color:#64748b;">Field Recovery / Employee Receipt Voucher</div>
+                <div style="font-size:12px; color:#64748b;">Field Recovery / Salesman Receipt Voucher</div>
             </div>
             <div>
                 <div class="subtitle">{{ $voucher->voucher_no }}</div>
@@ -45,7 +45,7 @@
                 <td><strong>{{ $voucher->customer?->customer_name ?? '—' }}</strong> {{ $voucher->customer?->mobile ? '(' . $voucher->customer->mobile . ')' : '' }}</td>
             </tr>
             <tr>
-                <td class="label">Collected By (Employee)</td>
+                <td class="label">Collected By (Salesman)</td>
                 <td><strong>{{ $voucher->employee?->name ?? '—' }}</strong></td>
             </tr>
             <tr>
