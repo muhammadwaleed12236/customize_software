@@ -20,16 +20,32 @@
                                     @endforeach
                                 </select>
                             </div>
-                            <div class="col-md-3">
+                            <div class="col-md-2">
                                 <label class="form-label fw-bold">Date</label>
                                 <input type="date" name="req_date" class="form-control" value="{{ date('Y-m-d') }}" required>
                             </div>
-                            <div class="col-md-6">
+                            <div class="col-md-2">
+                                <label class="form-label fw-bold">Request From</label>
+                                <select name="req_source_type" id="reqSourceType" class="form-select">
+                                    <option value="vendor" selected>Vendor</option>
+                                    <option value="branch">Branch</option>
+                                </select>
+                            </div>
+                            <div class="col-md-5" id="reqVendorWrapper">
                                 <label class="form-label fw-bold">Vendor</label>
-                                <select name="vendor_id" class="form-select select2" required>
+                                <select name="vendor_id" class="form-select select2">
                                     <option value="">-- Select Vendor --</option>
                                     @foreach($vendors as $v)
                                         <option value="{{ $v->id }}">{{ $v->name }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-5 d-none" id="reqBranchWrapper">
+                                <label class="form-label fw-bold">Target Branch</label>
+                                <select name="target_branch_id" class="form-select select2">
+                                    <option value="">-- Select Branch --</option>
+                                    @foreach($allBranches ?? [] as $tb)
+                                        <option value="{{ $tb->id }}">{{ $tb->name }}</option>
                                     @endforeach
                                 </select>
                             </div>
@@ -38,10 +54,8 @@
                         <table class="table table-bordered" id="reqItemsTable">
                             <thead class="table-light">
                                 <tr>
-                                    <th style="width:40%;">Product</th>
-                                    <th style="width:15%;">Qty</th>
-                                    <th style="width:20%;">Est. Rate</th>
-                                    <th style="width:20%;">Total</th>
+                                    <th style="width:75%;">Product</th>
+                                    <th style="width:20%;">Qty</th>
                                     <th style="width:5%;"></th>
                                 </tr>
                             </thead>
@@ -56,8 +70,6 @@
                                         </select>
                                     </td>
                                     <td><input type="number" step="0.01" min="0.01" name="qty[]" class="form-control req-qty" value="1" required></td>
-                                    <td><input type="number" step="0.01" min="0" name="rate[]" class="form-control req-rate" value="0"></td>
-                                    <td><input type="text" class="form-control req-total" value="0.00" readonly></td>
                                     <td><button type="button" class="btn btn-sm btn-danger remove-row">&times;</button></td>
                                 </tr>
                             </tbody>
@@ -79,6 +91,18 @@
 <script>
     document.addEventListener('DOMContentLoaded', function () {
         if (window.jQuery && $.fn.select2) { $('.select2').select2({ width: '100%' }); }
+
+        const srcType = document.getElementById('reqSourceType');
+        const vWrap   = document.getElementById('reqVendorWrapper');
+        const bWrap   = document.getElementById('reqBranchWrapper');
+        if (srcType) {
+            srcType.addEventListener('change', function () {
+                const isBranch = this.value === 'branch';
+                vWrap.classList.toggle('d-none', isBranch);
+                bWrap.classList.toggle('d-none', !isBranch);
+            });
+        }
+
         document.getElementById('addReqRow').addEventListener('click', function () {
             const tbody = document.querySelector('#reqItemsTable tbody');
             const firstRow = tbody.querySelector('tr');
@@ -86,7 +110,7 @@
                 $(firstRow).find('select.select2').select2('destroy');
             }
             const newRow = firstRow.cloneNode(true);
-            newRow.querySelectorAll('input').forEach(i => i.value = i.classList.contains('req-qty') ? '1' : '0');
+            newRow.querySelectorAll('input').forEach(i => i.value = '1');
             newRow.querySelectorAll('select').forEach(s => s.selectedIndex = 0);
             tbody.appendChild(newRow);
             if (window.jQuery && $.fn.select2) {
@@ -98,14 +122,6 @@
             if (e.target.classList.contains('remove-row')) {
                 const rows = document.querySelectorAll('#reqItemsTable tbody tr');
                 if (rows.length > 1) e.target.closest('tr').remove();
-            }
-        });
-        document.addEventListener('input', function (e) {
-            if (e.target.classList.contains('req-qty') || e.target.classList.contains('req-rate')) {
-                const tr = e.target.closest('tr');
-                const q = parseFloat(tr.querySelector('.req-qty').value || 0);
-                const r = parseFloat(tr.querySelector('.req-rate').value || 0);
-                tr.querySelector('.req-total').value = (q * r).toFixed(2);
             }
         });
     });

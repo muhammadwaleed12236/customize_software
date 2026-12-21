@@ -44,13 +44,15 @@ class PurchaseRequisitionController extends Controller
         $isSuper = $user && $user->hasRole('super admin');
 
         $branches = $isSuper ? Branch::orderBy('name')->get() : Branch::where('id', $user?->branch_id)->get();
-        $vendors = Vendor::orderBy('name')->get();
+        $allBranches = Branch::orderBy('name')->get();
+        $vendors = Vendor::when(!$isSuper && $user?->branch_id, fn($q) => $q->where('branch_id', (int) $user->branch_id))
+            ->orderBy('name')->get();
         $products = Product::with('variants')->orderBy('item_name')->get();
 
         $lastId = (int) PurchaseRequisition::max('id') + 1;
         $nextReqNo = 'PR-' . str_pad($lastId, 4, '0', STR_PAD_LEFT);
 
-        return view('admin_panel.purchase_requisitions.create', compact('branches', 'vendors', 'products', 'nextReqNo', 'isSuper'));
+        return view('admin_panel.purchase_requisitions.create', compact('branches', 'allBranches', 'vendors', 'products', 'nextReqNo', 'isSuper'));
     }
 
     public function store(Request $request)
@@ -66,11 +68,16 @@ class PurchaseRequisitionController extends Controller
         $reqNo = 'PR-' . str_pad($lastId, 4, '0', STR_PAD_LEFT);
 
         DB::transaction(function () use ($request, $branchId, $reqNo) {
+            $targetBranchName = null;
+            if ($request->input('req_source_type') === 'branch' && $request->filled('target_branch_id')) {
+                $targetBranchName = 'Branch: ' . (Branch::find((int)$request->input('target_branch_id'))?->name ?? '');
+            }
+
             $req = PurchaseRequisition::create([
                 'req_no'            => $reqNo,
                 'branch_id'         => $branchId,
-                'vendor_id'         => $request->input('vendor_id') ?: null,
-                'local_vendor_name' => $request->input('local_vendor_name'),
+                'vendor_id'         => ($request->input('req_source_type') === 'branch') ? null : ($request->input('vendor_id') ?: null),
+                'local_vendor_name' => $targetBranchName ?? $request->input('local_vendor_name'),
                 'req_date'          => $request->input('req_date'),
                 'status'            => 'pending',
                 'remarks'           => $request->input('remarks'),
