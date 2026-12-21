@@ -558,7 +558,7 @@
                 {{-- TOP HEADER BAR WITH INVOICE NO BADGE & SALE SETTINGS BUTTON --}}
                 <div class="d-flex justify-content-between align-items-center mb-1 px-1">
                     <div class="d-flex align-items-center gap-2">
-                        <a href="{{ route('sale.index') }}" class="btn btn-sm btn-light border rounded-circle" title="Back"><i class="fas fa-arrow-left text-secondary"></i></a>
+                        <a href="{{ (Auth::user()->hasRole('super admin') || Auth::user()->can('sale.view.all')) ? route('sale.index') : route('home') }}" class="btn btn-sm btn-light border rounded-circle" title="Back"><i class="fas fa-arrow-left text-secondary"></i></a>
                         <div>
                             <h5 class="mb-0 fw-bold text-dark d-flex align-items-center gap-2" style="font-size: 1.05rem;">
                                 @if(isset($sale) && $sale->booking_id)
@@ -2818,7 +2818,7 @@
                     ensureSaved().then(id => {
                         showAlert('success', 'Sale updated successfully!');
                         setTimeout(() => {
-                            window.location.href = "{{ route('sale.index') }}";
+                            window.location.href = "{{ (Auth::user()->hasRole('super admin') || Auth::user()->can('sale.view.all')) ? route('sale.index') : route('sale.add') }}";
                         }, 1200);
                     }).catch(err => {
                         $activeBtns.prop('disabled', false);
@@ -2856,7 +2856,7 @@
                                 if (res.invoice_url) {
                                     window.open(res.invoice_url, '_blank');
                                 }
-                                window.location.href = "{{ route('sale.index') }}";
+                                window.location.href = "{{ (Auth::user()->hasRole('super admin') || Auth::user()->can('sale.view.all')) ? route('sale.index') : route('sale.add') }}";
                             });
                         } else {
                             $activeBtns.prop('disabled', false);
@@ -3340,7 +3340,7 @@
                                 window.open('{{ url('/sale/dc') }}/' + dcId + '/thermal', '_blank');
                             }
                             setTimeout(() => {
-                                window.location.href = "{{ route('sale.index') }}";
+                                window.location.href = "{{ (Auth::user()->hasRole('super admin') || Auth::user()->can('sale.view.all')) ? route('sale.index') : route('sale.add') }}";
                             }, 1200);
                         } else if (res.error) {
                             showAlert('error', res.error);

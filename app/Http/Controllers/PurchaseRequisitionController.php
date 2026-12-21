@@ -45,14 +45,19 @@ class PurchaseRequisitionController extends Controller
 
         $branches = $isSuper ? Branch::orderBy('name')->get() : Branch::where('id', $user?->branch_id)->get();
         $allBranches = Branch::orderBy('name')->get();
+        $warehouses = Warehouse::orderBy('warehouse_name')->get();
         $vendors = Vendor::when(!$isSuper && $user?->branch_id, fn($q) => $q->where('branch_id', (int) $user->branch_id))
             ->orderBy('name')->get();
         $products = Product::with('variants')->orderBy('item_name')->get();
+        $stockMap = \App\Models\WarehouseStock::select('branch_id', 'warehouse_id', 'product_id', DB::raw('SUM(quantity) as qty'))
+            ->groupBy('branch_id', 'warehouse_id', 'product_id')
+            ->get()
+            ->mapWithKeys(fn($s) => [($s->branch_id . '_' . ($s->warehouse_id ?: 'shop') . '_' . $s->product_id) => (float)$s->qty]);
 
         $lastId = (int) PurchaseRequisition::max('id') + 1;
         $nextReqNo = 'PR-' . str_pad($lastId, 4, '0', STR_PAD_LEFT);
 
-        return view('admin_panel.purchase_requisitions.create', compact('branches', 'allBranches', 'vendors', 'products', 'nextReqNo', 'isSuper'));
+        return view('admin_panel.purchase_requisitions.create', compact('branches', 'allBranches', 'warehouses', 'vendors', 'products', 'stockMap', 'nextReqNo', 'isSuper'));
     }
 
     public function store(Request $request)
@@ -73,6 +78,11 @@ class PurchaseRequisitionController extends Controller
                 $targetBranchName = 'Branch: ' . (Branch::find((int)$request->input('target_branch_id'))?->name ?? '');
             }
 
+            $remarksText = trim((string) $request->input('remarks', ''));
+            if ($request->filled('vehicle_no')) {
+                $remarksText = 'Gaadi #: ' . trim($request->input('vehicle_no')) . ($remarksText ? ' — ' . $remarksText : '');
+            }
+
             $req = PurchaseRequisition::create([
                 'req_no'            => $reqNo,
                 'branch_id'         => $branchId,
@@ -80,7 +90,7 @@ class PurchaseRequisitionController extends Controller
                 'local_vendor_name' => $targetBranchName ?? $request->input('local_vendor_name'),
                 'req_date'          => $request->input('req_date'),
                 'status'            => 'pending',
-                'remarks'           => $request->input('remarks'),
+                'remarks'           => $remarksText,
                 'created_by'        => Auth::id(),
             ]);
 
