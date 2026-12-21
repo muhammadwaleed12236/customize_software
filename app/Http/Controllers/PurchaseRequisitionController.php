@@ -101,23 +101,6 @@ class PurchaseRequisitionController extends Controller
                 ]);
             }
 
-            if ($paidAmount > 0 && $accountId) {
-                $account = Account::find($accountId);
-                if ($account) {
-                    $account->opening_balance = (float) ($account->opening_balance ?? 0) - $paidAmount;
-                    $account->save();
-                    \App\Models\AccountLedgerEntry::create([
-                        'account_id'       => $account->id,
-                        'branch_id'        => $req->branch_id,
-                        'transaction_date' => now()->toDateString(),
-                        'description'      => "Paid for Purchase Requisition {$req->req_no}",
-                        'debit'            => 0,
-                        'credit'           => $paidAmount,
-                        'balance'          => $account->opening_balance,
-                    ]);
-                }
-            }
-
             $req->update(['total_amount' => $totalAmount]);
         });
 
@@ -226,20 +209,19 @@ class PurchaseRequisitionController extends Controller
             }
 
             if ($paidAmount > 0 && $accountId) {
-                $account = Account::find($accountId);
-                if ($account) {
-                    $account->opening_balance = (float) ($account->opening_balance ?? 0) - $paidAmount;
-                    $account->save();
-                    \App\Models\AccountLedgerEntry::create([
-                        'account_id'       => $account->id,
-                        'branch_id'        => $req->branch_id,
-                        'transaction_date' => now()->toDateString(),
-                        'description'      => "Paid for Purchase Requisition {$req->req_no}",
-                        'debit'            => 0,
-                        'credit'           => $paidAmount,
-                        'balance'          => $account->opening_balance,
-                    ]);
-                }
+                \App\Services\VoucherService::postLedgerEntry(
+                    $accountId,
+                    'payment',
+                    $invoiceNo,
+                    $purchase->id,
+                    now()->toDateString(),
+                    "Paid for Purchase Requisition {$req->req_no}",
+                    0,
+                    $paidAmount,
+                    Auth::id() ?? 1,
+                    true,
+                    true
+                );
             }
 
             $req->update([
