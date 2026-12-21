@@ -1296,9 +1296,9 @@
             $(document).on('change', '.quick-perm-checkbox', function() {
                 var val = $(this).val();
                 var checked = $(this).is(':checked');
-                $('#permissionGroupsContainer input.perm-checkbox[value="' + val + '"]').prop('checked', checked);
+                $('#permissionGroupsContainer input[name="permissions[]"][value="' + val + '"]').prop('checked', checked);
             });
-            $(document).on('change', '#permissionGroupsContainer input.perm-checkbox', function() {
+            $(document).on('change', '#permissionGroupsContainer input[name="permissions[]"]', function() {
                 var val = $(this).val();
                 var checked = $(this).is(':checked');
                 $('.quick-perm-checkbox[value="' + val + '"]').prop('checked', checked);
