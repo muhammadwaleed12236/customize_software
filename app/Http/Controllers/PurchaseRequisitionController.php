@@ -33,7 +33,7 @@ class PurchaseRequisitionController extends Controller
 
         $requisitions = $query->get();
         $warehouses = Warehouse::orderBy('warehouse_name')->get();
-        $accounts = Account::orderBy('title')->get();
+        $accounts = SaleController::getCashBankAccountsQuery(!$isSuper ? $user?->branch_id : null)->get();
 
         return view('admin_panel.purchase_requisitions.index', compact('requisitions', 'warehouses', 'accounts'));
     }
@@ -139,7 +139,7 @@ class PurchaseRequisitionController extends Controller
     {
         $requisition = PurchaseRequisition::with(['vendor', 'branch', 'items.product', 'items.variant'])->findOrFail($id);
         $warehouses = Warehouse::orderBy('warehouse_name')->get();
-        $accounts = Account::orderBy('title')->get();
+        $accounts = SaleController::getCashBankAccountsQuery($requisition->branch_id ?: Auth::user()?->branch_id)->get();
         return view('admin_panel.purchase_requisitions.receive', compact('requisition', 'warehouses', 'accounts'));
     }
 

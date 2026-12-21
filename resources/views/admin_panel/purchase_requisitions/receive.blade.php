@@ -34,7 +34,7 @@
                                 <select name="account_id" class="form-control">
                                     <option value="">-- Credit / None --</option>
                                     @foreach($accounts as $acc)
-                                        <option value="{{ $acc->id }}">{{ $acc->title }}</option>
+                                        <option value="{{ $acc->id }}">{{ $acc->title }} (Bal: Rs. {{ number_format((float)($acc->opening_balance ?? 0), 2) }})</option>
                                     @endforeach
                                 </select>
                             </div>
