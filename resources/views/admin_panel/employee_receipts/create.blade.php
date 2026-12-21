@@ -44,16 +44,16 @@
                             <div class="col-md-4 form-group">
                                 <label class="font-weight-bold small">Salesman (Recovery By) *</label>
                                 @if($canViewAll)
-                                    <select name="employee_id" class="form-control select2" required>
+                                    <select name="employee_id" id="ervSalesmanSelect" class="form-control select2" required>
                                         @foreach($employees as $emp)
-                                            <option value="{{ $emp->id }}" {{ old('employee_id', Auth::id()) == $emp->id ? 'selected' : '' }}>
+                                            <option value="{{ $emp->id }}" {{ old('employee_id') == $emp->id ? 'selected' : '' }}>
                                                 {{ $emp->name }}
                                             </option>
                                         @endforeach
                                     </select>
                                 @else
-                                    <input type="text" class="form-control bg-light font-weight-bold" value="{{ Auth::user()->name }}" readonly>
-                                    <input type="hidden" name="employee_id" value="{{ Auth::id() }}">
+                                    <input type="text" class="form-control bg-light font-weight-bold" value="{{ $matchedSalesman?->name ?? Auth::user()->name }}" readonly>
+                                    <input type="hidden" name="employee_id" id="ervSalesmanHidden" value="{{ $matchedSalesman?->id ?? Auth::id() }}">
                                 @endif
                             </div>
 
@@ -64,10 +64,10 @@
 
                             <div class="col-md-6 form-group">
                                 <label class="font-weight-bold small">Customer *</label>
-                                <select name="customer_id" class="form-control select2" required>
+                                <select name="customer_id" id="ervCustomerSelect" class="form-control select2" required>
                                     <option value="">-- Select Customer --</option>
                                     @foreach($customers as $c)
-                                        <option value="{{ $c->id }}" {{ old('customer_id') == $c->id ? 'selected' : '' }}>
+                                        <option value="{{ $c->id }}" data-sales-officer-id="{{ $c->sales_officer_id }}" {{ old('customer_id') == $c->id ? 'selected' : '' }}>
                                             {{ $c->customer_id }} — {{ $c->customer_name }} {{ $c->mobile ? '(' . $c->mobile . ')' : '' }}
                                         </option>
                                     @endforeach
@@ -118,9 +118,37 @@
 </div>
 <script>
     document.addEventListener('DOMContentLoaded', function () {
+        const allCustomers = @json($customers->map(fn($c) => ['id' => $c->id, 'label' => $c->customer_id . ' — ' . $c->customer_name . ($c->mobile ? ' (' . $c->mobile . ')' : ''), 'so_id' => $c->sales_officer_id]));
+        const custEl = document.getElementById('ervCustomerSelect');
+        const smSelect = document.getElementById('ervSalesmanSelect');
+        const smHidden = document.getElementById('ervSalesmanHidden');
+
+        function filterCustomersBySalesman() {
+            const soId = smSelect ? String(smSelect.value) : (smHidden ? String(smHidden.value) : '');
+            const assigned = allCustomers.filter(c => soId && String(c.so_id) === soId);
+            const list = assigned.length > 0 ? assigned : allCustomers;
+            if (window.jQuery && $.fn.select2 && $(custEl).hasClass('select2-hidden-accessible')) {
+                $(custEl).select2('destroy');
+            }
+            custEl.innerHTML = '<option value="">-- Select Customer --</option>';
+            list.forEach(function (c) {
+                const opt = document.createElement('option');
+                opt.value = c.id;
+                opt.textContent = c.label;
+                custEl.appendChild(opt);
+            });
+            if (window.jQuery && $.fn.select2) {
+                $(custEl).select2({ width: '100%' });
+            }
+        }
+
         if (window.jQuery && $.fn.select2) {
             $('.select2').select2({ width: '100%' });
         }
+        if (smSelect && window.jQuery) {
+            $(smSelect).on('change', filterCustomersBySalesman);
+        }
+        filterCustomersBySalesman();
         const modeEl = document.getElementById('ervPaymentMode');
         function toggleInstrumentFields() {
             const show = modeEl && modeEl.value !== 'cash';

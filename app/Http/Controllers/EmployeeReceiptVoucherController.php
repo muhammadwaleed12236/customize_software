@@ -113,6 +113,11 @@ class EmployeeReceiptVoucherController extends Controller
             ->get();
 
         $employees = SalesOfficer::when($branchId, fn($q) => $q->where('branch_id', $branchId))->orderBy('name')->get();
+        $matchedSalesman = null;
+        if (!$canViewAll && $user) {
+            $matchedSalesman = $employees->first(fn($so) => strtolower(trim($so->name)) === strtolower(trim($user->name)))
+                ?? $employees->first();
+        }
 
         $nextVoucherNo = EmployeeReceiptVoucher::generateVoucherNo();
 
@@ -120,6 +125,7 @@ class EmployeeReceiptVoucherController extends Controller
             'branches',
             'customers',
             'employees',
+            'matchedSalesman',
             'nextVoucherNo',
             'canViewAll',
             'isSuper'
