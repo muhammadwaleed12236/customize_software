@@ -41,23 +41,36 @@ td:last-child, th:last-child { text-align:right }
     <div class="center bold">DELIVERY RECEIPT</div>
     <div class="line"></div>
 
+    @php
+        $record    = $booking ?? $sale ?? null;
+        $lineItems = $items ?? $saleItems ?? [];
+        $invoiceNo = $record->invoice_no ?? ('#' . ($record->id ?? '-'));
+        $custName  = $record->customer?->customer_name ?? $record->party_type ?? 'Walk-in Customer';
+        $custAddr  = $record->address ?? $record->customer?->address ?? '-';
+        $recDate   = $record?->created_at ? \Carbon\Carbon::parse($record->created_at)->format('d-m-Y H:i') : '-';
+        $totalQty  = $record->quantity ?? $record->total_items ?? collect($lineItems)->sum(fn($x) => (float)(is_array($x) ? ($x['qty'] ?? 0) : ($x->sales_qty ?? $x->qty ?? 0)));
+        $subTotal  = (float)($record->sub_total2 ?? $record->total_bill_amount ?? $record->total_net ?? 0);
+        $discount  = (float)($record->discount_amount ?? $record->total_extradiscount ?? 0);
+        $netAmount = (float)($record->total_net ?? ($subTotal - $discount));
+    @endphp
+
     {{-- DETAILS --}}
     <table>
         <tr>
             <th>Invoice:</th>
-            <td>{{ $booking->invoice_no }}</td>
+            <td>{{ $invoiceNo }}</td>
         </tr>
         <tr>
             <th>Customer:</th>
-            <td>{{ $booking->party_type }}</td>
+            <td>{{ $custName }}</td>
         </tr>
         <tr>
             <th>Address:</th>
-            <td>{{ $booking->address }}</td>
+            <td>{{ $custAddr }}</td>
         </tr>
         <tr>
             <th>Date:</th>
-            <td>{{ \Carbon\Carbon::parse($booking->created_at)->format('d-m-Y H:i') }}</td>
+            <td>{{ $recDate }}</td>
         </tr>
     </table>
 
@@ -74,16 +87,27 @@ td:last-child, th:last-child { text-align:right }
             </tr>
         </thead>
         <tbody>
-            @foreach($items as $it)
+            @foreach($lineItems as $it)
             @php
-                $rawUrdu = $it->product->item_name_urdu ?? $it->product->urdu_name ?? null;
-                $pUrdu = !empty(trim($rawUrdu ?? '')) ? trim($rawUrdu) : null;
+                if (is_array($it)) {
+                    $itName = $it['item_name'] ?? '-';
+                    $itQty  = $it['qty'] ?? 0;
+                    $itRate = (float)($it['price'] ?? 0);
+                    $itAmt  = (float)($it['total'] ?? 0);
+                } else {
+                    $rawUrdu = $it->product->item_name_urdu ?? $it->product->urdu_name ?? null;
+                    $pUrdu = !empty(trim($rawUrdu ?? '')) ? trim($rawUrdu) : null;
+                    $itName = !empty($pUrdu) ? $pUrdu : ($it->product->item_name ?? $it->item_name ?? '-');
+                    $itQty  = $it->sales_qty ?? $it->qty ?? 0;
+                    $itRate = (float)($it->retail_price ?? $it->price ?? 0);
+                    $itAmt  = (float)($it->amount ?? $it->total ?? 0);
+                }
             @endphp
             <tr>
-                <td>{{ !empty($pUrdu) ? $pUrdu : ($it->product->item_name ?? $it->item_name ?? '-') }}</td>
-                <td>{{ $it->sales_qty }}</td>
-                <td>{{ number_format($it->retail_price,0) }}</td>
-                <td>{{ number_format($it->amount,0) }}</td>
+                <td>{{ $itName }}</td>
+                <td>{{ $itQty }}</td>
+                <td>{{ number_format($itRate, 0) }}</td>
+                <td>{{ number_format($itAmt, 0) }}</td>
             </tr>
             @endforeach
         </tbody>
@@ -95,19 +119,19 @@ td:last-child, th:last-child { text-align:right }
     <table>
         <tr>
             <th>Total Qty</th>
-            <td>{{ $booking->quantity }}</td>
+            <td>{{ $totalQty }}</td>
         </tr>
         <tr>
             <th>Sub Total</th>
-            <td>{{ number_format($booking->sub_total2,0) }}</td>
+            <td>{{ number_format($subTotal, 0) }}</td>
         </tr>
         <tr>
             <th>Discount</th>
-            <td>{{ number_format($booking->discount_amount,0) }}</td>
+            <td>{{ number_format($discount, 0) }}</td>
         </tr>
         <tr class="bold">
             <th>Net Amount</th>
-            <td>{{ number_format($booking->sub_total2 - $booking->discount_amount,0) }}</td>
+            <td>{{ number_format($netAmount, 0) }}</td>
         </tr>
     </table>
 
