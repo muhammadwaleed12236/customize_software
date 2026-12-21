@@ -1010,32 +1010,32 @@
                         <div class="tab-content" id="rolePermTabContent">
                             <!-- TAB 1: Standard Permissions -->
                             <div class="tab-pane fade show active" id="standard-perms-pane" role="tabpanel">
-                                <!-- Quick Visibility Toggles (Top 2 Checkboxes) -->
+                                <!-- Quick Visibility Toggles (Top Checkboxes) -->
                                 <div class="card border-primary mb-3 shadow-sm">
-                                    <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-4" style="background:#eff6ff;">
+                                    <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center" style="background:#eff6ff; gap: 16px;">
                                         <span class="fw-bold text-primary small"><i class="fa fa-sliders-h me-1"></i> Quick Access:</span>
-                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
-                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="dashboard.financials" id="quickPermDashboard">
+                                        <label class="d-inline-flex align-items-center m-0" style="cursor:pointer; gap: 6px;">
+                                            <input type="checkbox" class="quick-perm-checkbox" name="permissions[]" value="dashboard.financials" id="quickPermDashboard" style="width:15px; height:15px; cursor:pointer;">
                                             <span class="fw-bold text-dark small">Show Dashboard Financials</span>
                                         </label>
-                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
-                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="sale.create" id="quickPermSaleCreate">
+                                        <label class="d-inline-flex align-items-center m-0" style="cursor:pointer; gap: 6px;">
+                                            <input type="checkbox" class="quick-perm-checkbox" name="permissions[]" value="sale.create" id="quickPermSaleCreate" style="width:15px; height:15px; cursor:pointer;">
                                             <span class="fw-bold text-dark small">Create New Sale / POS</span>
                                         </label>
-                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
-                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="sale.view.all" id="quickPermSaleViewAll">
+                                        <label class="d-inline-flex align-items-center m-0" style="cursor:pointer; gap: 6px;">
+                                            <input type="checkbox" class="quick-perm-checkbox" name="permissions[]" value="sale.view.all" id="quickPermSaleViewAll" style="width:15px; height:15px; cursor:pointer;">
                                             <span class="fw-bold text-dark small">View All Sales</span>
                                         </label>
-                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
-                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="purchase.requisition.view" id="quickPermReqView">
+                                        <label class="d-inline-flex align-items-center m-0" style="cursor:pointer; gap: 6px;">
+                                            <input type="checkbox" class="quick-perm-checkbox" name="permissions[]" value="purchase.requisition.view" id="quickPermReqView" style="width:15px; height:15px; cursor:pointer;">
                                             <span class="fw-bold text-dark small">Requisition View</span>
                                         </label>
-                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
-                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="purchase.requisition.create" id="quickPermReqCreate">
+                                        <label class="d-inline-flex align-items-center m-0" style="cursor:pointer; gap: 6px;">
+                                            <input type="checkbox" class="quick-perm-checkbox" name="permissions[]" value="purchase.requisition.create" id="quickPermReqCreate" style="width:15px; height:15px; cursor:pointer;">
                                             <span class="fw-bold text-dark small">Requisition Create</span>
                                         </label>
-                                        <label class="form-check form-check-inline m-0 d-flex align-items-center gap-2" style="cursor:pointer;">
-                                            <input type="checkbox" class="form-check-input perm-checkbox" name="permissions[]" value="purchase.requisition.approve" id="quickPermReqApprove">
+                                        <label class="d-inline-flex align-items-center m-0" style="cursor:pointer; gap: 6px;">
+                                            <input type="checkbox" class="quick-perm-checkbox" name="permissions[]" value="purchase.requisition.approve" id="quickPermReqApprove" style="width:15px; height:15px; cursor:pointer;">
                                             <span class="fw-bold text-dark small">Requisition Approve</span>
                                         </label>
                                     </div>
@@ -1282,8 +1282,26 @@
                     $moduleSel.val(null).trigger('change');
                 }
 
+                // Sync Quick Access checkboxes with the role's currently saved permissions
+                $('.quick-perm-checkbox').each(function() {
+                    var val = $(this).val();
+                    $(this).prop('checked', Array.isArray(assignedPerms) && assignedPerms.includes(val));
+                });
+
                 buildPermissionGroups(assignedPerms);
                 $('#permissionModal').modal('show');
+            });
+
+            // Keep Quick Access checkboxes in sync with the matching module checkboxes below
+            $(document).on('change', '.quick-perm-checkbox', function() {
+                var val = $(this).val();
+                var checked = $(this).is(':checked');
+                $('#permissionGroupsContainer input.perm-checkbox[value="' + val + '"]').prop('checked', checked);
+            });
+            $(document).on('change', '#permissionGroupsContainer input.perm-checkbox', function() {
+                var val = $(this).val();
+                var checked = $(this).is(':checked');
+                $('.quick-perm-checkbox[value="' + val + '"]').prop('checked', checked);
             });
 
 
