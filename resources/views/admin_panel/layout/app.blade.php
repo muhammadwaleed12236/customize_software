@@ -786,7 +786,7 @@
                          🛒 Purchase & Stock
                          Show if user has ANY purchase/warehouse/inventory permission
                     *===========================-->
-                        @if(Auth::user()->canAny(['purchase.view', 'purchase.order.view', 'purchase.order.create', 'purchase.return.view', 'purchase.return.create', 'inward.gatepass.view', 'vendor.view', 'vendor.ledger', 'warehouse.view', 'warehouse.manage', 'warehouse.stock.view', 'stock.transfer.view', 'warehouse.orders.view', 'stock.request.view']) || Auth::user()->hasRole('super admin'))
+                        @if(Auth::user()->canAny(['purchase.view', 'purchase.order.view', 'purchase.order.create', 'purchase.return.view', 'purchase.return.create', 'purchase.requisition.view', 'purchase.requisition.create', 'purchase.requisition.approve', 'inward.gatepass.view', 'vendor.view', 'vendor.ledger', 'warehouse.view', 'warehouse.manage', 'warehouse.stock.view', 'stock.transfer.view', 'warehouse.orders.view', 'stock.request.view']) || Auth::user()->hasRole('super admin'))
                         <li class="nav-item">
                             <a href="#" class="nav-link">
                                 <i class="menu_icon fas fa-boxes"></i>
