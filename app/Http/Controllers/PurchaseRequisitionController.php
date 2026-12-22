@@ -127,7 +127,11 @@ class PurchaseRequisitionController extends Controller
             $req->update(['total_amount' => $totalAmount]);
         });
 
-        return redirect()->route('purchase.requisitions.index')->with('success', "Purchase Requisition {$reqNo} created.");
+        $redirectRoute = (Auth::user()->hasRole('super admin') || Auth::user()->can('purchase.requisition.view'))
+            ? 'purchase.requisitions.index'
+            : 'purchase.requisitions.create';
+
+        return redirect()->route($redirectRoute)->with('success', "Purchase Requisition {$reqNo} created.");
     }
 
     public function accept($id)

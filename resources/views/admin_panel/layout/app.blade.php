@@ -808,9 +808,12 @@
                                             @endcan
                                             @can('purchase.order.create')
                                             <li><a href="{{route('purchase_orders.create')}}"><i class="fas fa-plus-circle"></i> Create New PO</a></li>
-                                            @if(Auth::user()->canAny(['purchase.requisition.view', 'purchase.requisition.create', 'purchase.requisition.approve']))
+                                            @can('purchase.requisition.view')
                                                 <li><a href="{{ route('purchase.requisitions.index') }}"><i class="fas fa-file-signature"></i> Purchase Requisitions</a></li>
-                                            @endif
+                                            @endcan
+                                            @can('purchase.requisition.create')
+                                                <li><a href="{{ route('purchase.requisitions.create') }}"><i class="fas fa-plus-circle text-success"></i> New Requisition Slip</a></li>
+                                            @endcan
                                             @endcan
                                             @can('inward.gatepass.view')
                                             <li><a href="{{route('InwardGatepass.home')}}"><i class="fas fa-door-open"></i> Inward Gatepasses</a></li>
