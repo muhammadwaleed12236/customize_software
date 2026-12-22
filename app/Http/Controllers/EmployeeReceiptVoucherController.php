@@ -198,9 +198,13 @@ class EmployeeReceiptVoucherController extends Controller
             EmployeeLedger::recalculateBalance($employeeId);
         });
 
+        $redirectRoute = (Auth::user()->hasRole('super admin') || Auth::user()->canAny(['employee.receipt.view', 'employee.receipt.post']))
+            ? 'employee.receipts.index'
+            : 'employee.receipts.create';
+
         return redirect()
-            ->route('employee.receipts.index')
-            ->with('success', "Voucher {$voucher->voucher_no} submitted! Added to employee recovery ledger (pending accountant receive).");
+            ->route($redirectRoute)
+            ->with('success', "Voucher {$voucher->voucher_no} submitted! Added to salesman recovery ledger (pending accountant receive).");
     }
 
     public function post(Request $request, $id)

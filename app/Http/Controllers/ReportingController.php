@@ -2543,6 +2543,21 @@ class ReportingController extends Controller
 
             if ($warehouseId) {
                 $totalBalance = collect($warehouseBreakdown)->sum('qty');
+                $purchased = (float) DB::table('purchase_items')
+                    ->join('purchases', 'purchases.id', '=', 'purchase_items.purchase_id')
+                    ->where('purchase_items.product_id', $product->id)
+                    ->whereNull('purchases.deleted_at')
+                    ->when($allowedBranchId && $allowedBranchId !== 'all', fn($q) => $q->where('purchases.branch_id', $allowedBranchId))
+                    ->when($warehouseId === 'shop', fn($q) => $q->whereNull('purchase_items.warehouse_id'), fn($q) => $q->where('purchase_items.warehouse_id', $warehouseId))
+                    ->sum('purchase_items.qty');
+                $sold = (float) DB::table('sale_items')
+                    ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
+                    ->where('sale_items.product_id', $product->id)
+                    ->when($allowedBranchId && $allowedBranchId !== 'all', fn($q) => $q->where('sales.branch_id', $allowedBranchId))
+                    ->when($warehouseId === 'shop', fn($q) => $q->whereNull('sale_items.warehouse_id'), fn($q) => $q->where('sale_items.warehouse_id', $warehouseId))
+                    ->sum('sale_items.sales_qty');
+                $openingStock = max(0, $totalBalance - $purchased + $sold);
+                $reservedQty = 0;
             } elseif (empty($warehouseBreakdown) && $totalBalance > 0) {
                 $warehouseBreakdown[] = [
                     'warehouse_id'   => null,

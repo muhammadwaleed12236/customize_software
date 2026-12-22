@@ -1008,9 +1008,12 @@
                                     @can('receipts.voucher.view')
                                     <li><a href="{{ route('all-recepit-vochers') }}"><i class="fa-solid fa-wallet"></i> Receipts Voucher</a></li>
                                     @endcan
-                                    @if(Auth::user()->canAny(['employee.receipt.view', 'employee.receipt.create', 'employee.receipt.post']))
+                                    @if(Auth::user()->canAny(['employee.receipt.view', 'employee.receipt.post']))
                                     <li><a href="{{ route('employee.receipts.index') }}"><i class="fas fa-hand-holding-usd text-success"></i> Salesman Recovery Vouchers</a></li>
                                     @endif
+                                    @can('employee.receipt.create')
+                                    <li><a href="{{ route('employee.receipts.create') }}"><i class="fas fa-plus-circle text-success"></i> New Recovery Voucher</a></li>
+                                    @endcan
                                     @can('payment.voucher.view')
                                     <li><a href="{{ route('all-Payment-vochers') }}"><i class="fa-solid fa-wallet"></i> Payment Voucher</a></li>
                                     @endcan
