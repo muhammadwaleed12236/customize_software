@@ -797,7 +797,7 @@
                                 <ul class="submenu-item" style="display: flex; flex-direction: row; gap: 20px; list-style: none;">
 
                                     {{-- Column 1: Purchase Orders --}}
-                                    @if(Auth::user()->canAny(['purchase.view', 'purchase.order.view', 'purchase.order.create', 'purchase.return.view', 'purchase.return.create', 'inward.gatepass.view', 'vendor.view', 'vendor.ledger']))
+                                    @if(Auth::user()->canAny(['purchase.view', 'purchase.order.view', 'purchase.order.create', 'purchase.return.view', 'purchase.return.create', 'purchase.requisition.view', 'purchase.requisition.create', 'purchase.requisition.approve', 'inward.gatepass.view', 'vendor.view', 'vendor.ledger']))
                                     <li style="flex: 1;">
                                         <a href="#" style="font-weight: 600; color: #2980b9; padding: 6px 8px; cursor: default;" onclick="return false;">
                                             <i class="fas fa-shopping-cart"></i> Purchase Orders
@@ -808,12 +808,12 @@
                                             @endcan
                                             @can('purchase.order.create')
                                             <li><a href="{{route('purchase_orders.create')}}"><i class="fas fa-plus-circle"></i> Create New PO</a></li>
+                                            @endcan
                                             @can('purchase.requisition.view')
                                                 <li><a href="{{ route('purchase.requisitions.index') }}"><i class="fas fa-file-signature"></i> Purchase Requisitions</a></li>
                                             @endcan
                                             @can('purchase.requisition.create')
                                                 <li><a href="{{ route('purchase.requisitions.create') }}"><i class="fas fa-plus-circle text-success"></i> New Requisition Slip</a></li>
-                                            @endcan
                                             @endcan
                                             @can('inward.gatepass.view')
                                             <li><a href="{{route('InwardGatepass.home')}}"><i class="fas fa-door-open"></i> Inward Gatepasses</a></li>
