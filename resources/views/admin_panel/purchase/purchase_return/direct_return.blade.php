@@ -510,7 +510,10 @@
                     url: '{{ route("sale.check.stock") }}',
                     data: { product_id: prodId, branch_id: branchId, warehouse_id: whId, location_id: locVal },
                     success: function(res) {
-                        $row.find('.row-stock').val((res && typeof res.stock !== 'undefined') ? res.stock : 0);
+                        const stockVal = (res && typeof res.location_stock !== 'undefined')
+                            ? res.location_stock
+                            : ((res && typeof res.branch_stock !== 'undefined') ? res.branch_stock : 0);
+                        $row.find('.row-stock').val(stockVal);
                     },
                     error: function() { $row.find('.row-stock').val(0); }
                 });
