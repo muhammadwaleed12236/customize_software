@@ -508,7 +508,7 @@
 
                 $.ajax({
                     url: '{{ route("sale.check.stock") }}',
-                    data: { product_id: prodId, branch_id: branchId, warehouse_id: whId },
+                    data: { product_id: prodId, branch_id: branchId, warehouse_id: whId, location_id: locVal },
                     success: function(res) {
                         $row.find('.row-stock').val((res && typeof res.stock !== 'undefined') ? res.stock : 0);
                     },

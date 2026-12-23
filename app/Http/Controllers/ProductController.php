@@ -3521,18 +3521,8 @@ public function searchProductsForSalebypagination(Request $request)
             );
         }
 
-        // Delete any warehouse_stocks for this product and branch that were removed by the user
-        $delQuery = DB::table('warehouse_stocks')
-            ->where('product_id', $productId)
-            ->where('branch_id', $branchId)
-            ->whereNotIn('id', $savedIds);
-        if ($hasVariantAllocations) {
-            $updatedVarIds = array_filter(array_column($grouped, 'variant_id'));
-            if (!empty($updatedVarIds)) {
-                $delQuery->whereIn('variant_id', $updatedVarIds);
-            }
-        }
-        $delQuery->delete();
+        // Preserve existing warehouse_stocks in other warehouses/godowns when adding/updating opening stock
+        // (Do not delete other warehouses' stock rows that were not part of this submission.)
     }
 
     /**

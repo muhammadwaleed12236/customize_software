@@ -4171,17 +4171,30 @@ class ReportingController extends Controller
         // ══════════════════════════════════════════════════════════════════
 
         // A. Initial Stock entries recorded before start date
-        $openQuery = DB::table('stock_movements')
-            ->where('product_id', $productId)
-            ->whereIn('ref_type', ['OPENING', 'OPENING_ADJ'])
-            ->where('created_at', '<', $startDt);
-        if ($variantId) {
-            $openQuery->where('variant_id', $variantId);
+        $warehouseHasStockRow = true;
+        if ($warehouseId !== 'all' && !empty($warehouseId)) {
+            $warehouseHasStockRow = DB::table('warehouse_stocks')
+                ->where('product_id', $productId)
+                ->where('warehouse_id', $warehouseId)
+                ->when($branchId !== 'all' && !empty($branchId), fn($q) => $q->where('branch_id', $branchId))
+                ->when($variantId, fn($q) => $q->where('variant_id', $variantId))
+                ->exists();
         }
-        if ($branchId !== 'all' && !empty($branchId)) {
-            $openQuery->where('branch_id', $branchId);
+
+        $openingInitial = 0;
+        if ($warehouseHasStockRow) {
+            $openQuery = DB::table('stock_movements')
+                ->where('product_id', $productId)
+                ->whereIn('ref_type', ['OPENING', 'OPENING_ADJ'])
+                ->where('created_at', '<', $startDt);
+            if ($variantId) {
+                $openQuery->where('variant_id', $variantId);
+            }
+            if ($branchId !== 'all' && !empty($branchId)) {
+                $openQuery->where('branch_id', $branchId);
+            }
+            $openingInitial = (float) $openQuery->sum('qty');
         }
-        $openingInitial = (float) $openQuery->sum('qty');
 
         // Fallback: If no stock_movements exist at all, check warehouse_stocks or initial_stock
         if ($openingInitial == 0) {
@@ -4437,19 +4450,20 @@ class ReportingController extends Controller
         $events = [];
 
         // A. Opening entries in date range
-        $inRangeOpenQuery = DB::table('stock_movements')
-            ->leftJoin('product_variants as pv', 'stock_movements.variant_id', '=', 'pv.id')
-            ->where('stock_movements.product_id', $productId)
-            ->whereIn('stock_movements.ref_type', ['OPENING', 'OPENING_ADJ'])
-            ->whereBetween('stock_movements.created_at', [$startDt, $endDt]);
-        if ($variantId) {
-            $inRangeOpenQuery->where('stock_movements.variant_id', $variantId);
-        }
-        if ($branchId !== 'all' && !empty($branchId)) {
-            $inRangeOpenQuery->where('stock_movements.branch_id', $branchId);
-        }
-        $inRangeOpenQuery->select('stock_movements.*', 'pv.color as variant_color', 'pv.variant_name');
-        foreach ($inRangeOpenQuery->get() as $op) {
+        if ($warehouseHasStockRow) {
+            $inRangeOpenQuery = DB::table('stock_movements')
+                ->leftJoin('product_variants as pv', 'stock_movements.variant_id', '=', 'pv.id')
+                ->where('stock_movements.product_id', $productId)
+                ->whereIn('stock_movements.ref_type', ['OPENING', 'OPENING_ADJ'])
+                ->whereBetween('stock_movements.created_at', [$startDt, $endDt]);
+            if ($variantId) {
+                $inRangeOpenQuery->where('stock_movements.variant_id', $variantId);
+            }
+            if ($branchId !== 'all' && !empty($branchId)) {
+                $inRangeOpenQuery->where('stock_movements.branch_id', $branchId);
+            }
+            $inRangeOpenQuery->select('stock_movements.*', 'pv.color as variant_color', 'pv.variant_name');
+            foreach ($inRangeOpenQuery->get() as $op) {
             $isOut    = ($op->type === 'out');
             $inQty    = $isOut ? 0 : (float) $op->qty;
             $outQty   = $isOut ? (float) $op->qty : 0;
@@ -4471,6 +4485,7 @@ class ReportingController extends Controller
                 'out_total'     => $outQty * $costPerPiece,
                 'remarks'       => ($vColor ? "[Color: {$vColor}] " : '') . ($op->note ?? 'Initial stock recorded'),
             ];
+            }
         }
 
         // B. Purchases in date range
