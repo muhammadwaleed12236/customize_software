@@ -4181,6 +4181,7 @@ class ReportingController extends Controller
                 ->exists();
         }
 
+        $hasSmWhCol = \Illuminate\Support\Facades\Schema::hasColumn('stock_movements', 'warehouse_id');
         $openingInitial = 0;
         if ($warehouseHasStockRow) {
             $openQuery = DB::table('stock_movements')
@@ -4192,6 +4193,11 @@ class ReportingController extends Controller
             }
             if ($branchId !== 'all' && !empty($branchId)) {
                 $openQuery->where('branch_id', $branchId);
+            }
+            if ($hasSmWhCol && $warehouseId !== 'all' && !empty($warehouseId)) {
+                $openQuery->where(function ($q) use ($warehouseId) {
+                    $q->where('warehouse_id', $warehouseId)->orWhereNull('warehouse_id');
+                });
             }
             $openingInitial = (float) $openQuery->sum('qty');
         }
@@ -4461,6 +4467,11 @@ class ReportingController extends Controller
             }
             if ($branchId !== 'all' && !empty($branchId)) {
                 $inRangeOpenQuery->where('stock_movements.branch_id', $branchId);
+            }
+            if ($hasSmWhCol && $warehouseId !== 'all' && !empty($warehouseId)) {
+                $inRangeOpenQuery->where(function ($q) use ($warehouseId) {
+                    $q->where('stock_movements.warehouse_id', $warehouseId)->orWhereNull('stock_movements.warehouse_id');
+                });
             }
             $inRangeOpenQuery->select('stock_movements.*', 'pv.color as variant_color', 'pv.variant_name');
             foreach ($inRangeOpenQuery->get() as $op) {

@@ -3169,20 +3169,33 @@ public function searchProductsForSalebypagination(Request $request)
             }
             $existingOpening = $existingOpeningQuery->first();
 
+            $hasWhCol = \Illuminate\Support\Facades\Schema::hasColumn('stock_movements', 'warehouse_id');
+            $firstAllocWhId = null;
+            if (!empty($allocData)) {
+                $firstAlloc = $allocData[0];
+                if (($firstAlloc['location_type'] ?? '') === 'warehouse' && !empty($firstAlloc['warehouse_id'])) {
+                    $firstAllocWhId = (int) $firstAlloc['warehouse_id'];
+                }
+            }
+
             if ($existingOpening) {
                 if ($newPieces > 0) {
-                    $existingOpening->update([
+                    $opUpdate = [
                         'qty'        => $newPieces,
                         'type'       => 'in',
                         'note'       => 'Opening stock entry',
                         'created_at' => $stockDateTime,
                         'updated_at' => $stockDateTime,
-                    ]);
+                    ];
+                    if ($hasWhCol && $firstAllocWhId !== null) {
+                        $opUpdate['warehouse_id'] = $firstAllocWhId;
+                    }
+                    $existingOpening->update($opUpdate);
                 } else {
                     $existingOpening->delete();
                 }
             } elseif ($newPieces > 0) {
-                StockMovement::create([
+                $opCreate = [
                     'product_id' => $id,
                     'variant_id' => $variantId ?: (!empty($varTotals) ? array_key_first($varTotals) : null),
                     'branch_id'  => $branchId,
@@ -3193,7 +3206,11 @@ public function searchProductsForSalebypagination(Request $request)
                     'note'       => 'Opening stock entry',
                     'created_at' => $stockDateTime,
                     'updated_at' => $stockDateTime,
-                ]);
+                ];
+                if ($hasWhCol && $firstAllocWhId !== null) {
+                    $opCreate['warehouse_id'] = $firstAllocWhId;
+                }
+                StockMovement::create($opCreate);
             }
 
             // Remove any old OPENING_ADJ movements for this product and branch
