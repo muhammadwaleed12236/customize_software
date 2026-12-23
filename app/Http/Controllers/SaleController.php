@@ -2701,18 +2701,23 @@ public function finddc($invoice)
                     ->where(fn($q) => $q->whereNull('warehouse_id')->orWhere('warehouse_id', 0))
                     ->sum('quantity');
                 if ($locationStock == 0) {
-                    $hasWhStock = WarehouseStock::where('product_id', $productId)
-                        ->when($variantId, fn($q) => $q->where('variant_id', $variantId))
-                        ->where('branch_id', $targetBranch)
-                        ->whereNotNull('warehouse_id')
-                        ->where('warehouse_id', '>', 0)
-                        ->where('quantity', '>', 0)
-                        ->exists();
-                    if (!$hasWhStock) {
-                        $locationStock = (float) Stock::where('product_id', $productId)
+                    $branchHasWarehouses = \App\Models\Warehouse::where('branch_id', $targetBranch)->exists();
+                    if (!$branchHasWarehouses) {
+                        $locationStock = $branchTotalStock;
+                    } else {
+                        $hasWhStock = WarehouseStock::where('product_id', $productId)
                             ->when($variantId, fn($q) => $q->where('variant_id', $variantId))
                             ->where('branch_id', $targetBranch)
-                            ->sum('qty');
+                            ->whereNotNull('warehouse_id')
+                            ->where('warehouse_id', '>', 0)
+                            ->where('quantity', '>', 0)
+                            ->exists();
+                        if (!$hasWhStock) {
+                            $locationStock = (float) Stock::where('product_id', $productId)
+                                ->when($variantId, fn($q) => $q->where('variant_id', $variantId))
+                                ->where('branch_id', $targetBranch)
+                                ->sum('qty');
+                        }
                     }
                 }
             } elseif ($location === 'branch' || $location === 'shop') {
