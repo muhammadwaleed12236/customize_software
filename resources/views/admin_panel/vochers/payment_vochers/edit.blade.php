@@ -364,7 +364,9 @@
                                             <option value="">-- Select Account --</option>
                                             @if(!empty($row['sub_accounts']))
                                                 @foreach ($row['sub_accounts'] as $sub)
-                                                    <option value="{{ $sub->id }}" {{ (string)$row['row_account_id'] === (string)$sub->id ? 'selected' : '' }}>{{ $sub->title }}</option>
+                                                    @if((string)$sub->branch_id === (string)$voucher->branch_id || (string)$row['row_account_id'] === (string)$sub->id)
+                                                        <option value="{{ $sub->id }}" {{ (string)$row['row_account_id'] === (string)$sub->id ? 'selected' : '' }}>{{ $sub->title }}</option>
+                                                    @endif
                                                 @endforeach
                                             @endif
                                         </select>
