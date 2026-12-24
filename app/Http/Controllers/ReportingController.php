@@ -2248,11 +2248,19 @@ class ReportingController extends Controller
 
         // ================= PRE-AGGREGATE DATA FOR ACCURACY & PERFORMANCE =================
         
-        // 1. Pre-calculate OPENING quantities from stock_movements (Branch & Variant aware)
+        // 1. Pre-calculate OPENING quantities from stock_movements (Branch, Warehouse & Variant aware)
+        $hasSmWhCol = \Illuminate\Support\Facades\Schema::hasColumn('stock_movements', 'warehouse_id');
         $openingQuery = DB::table('stock_movements')
             ->whereIn('ref_type', ['OPENING', 'OPENING_ADJ']);
         if ($allowedBranchId && $allowedBranchId !== 'all') {
             $openingQuery->where('branch_id', $allowedBranchId);
+        }
+        if ($hasSmWhCol && $warehouseId !== null) {
+            if ($warehouseId === 'shop') {
+                $openingQuery->whereNull('warehouse_id');
+            } else {
+                $openingQuery->where('warehouse_id', $warehouseId);
+            }
         }
         $openingQtyMap = [];
         $variantOpeningQtyMap = [];
@@ -2265,12 +2273,24 @@ class ReportingController extends Controller
             }
         }
 
-        // 2. Pre-calculate PURCHASED quantities & amounts (Branch & Variant aware)
+        // 2. Pre-calculate PURCHASED quantities & amounts (Branch, Warehouse & Variant aware)
         $purchaseQuery = DB::table('purchase_items')
             ->join('purchases', 'purchase_items.purchase_id', '=', 'purchases.id')
             ->whereNull('purchases.deleted_at');
         if ($allowedBranchId && $allowedBranchId !== 'all') {
             $purchaseQuery->where('purchases.branch_id', $allowedBranchId);
+        }
+        if ($warehouseId !== null) {
+            if ($warehouseId === 'shop') {
+                $purchaseQuery->where(function ($q) {
+                    $q->whereNull('purchase_items.warehouse_id')->orWhere('purchase_items.warehouse_id', 0);
+                });
+            } else {
+                $purchaseQuery->where(function ($q) use ($warehouseId) {
+                    $q->where('purchase_items.warehouse_id', $warehouseId)
+                      ->orWhere('purchases.warehouse_id', $warehouseId);
+                });
+            }
         }
         $productsPpp = $products->pluck('piece_per_pack', 'id')->toArray();
         $purchasePiecesMap = [];
