@@ -2424,6 +2424,15 @@ class ReportingController extends Controller
                     if ($allowedBranchId && $allowedBranchId !== 'all') {
                         $vWsQuery->where('branch_id', $allowedBranchId);
                     }
+                    if ($warehouseId !== null) {
+                        if ($warehouseId === 'shop') {
+                            $vWsQuery->where(function ($q) {
+                                $q->whereNull('warehouse_id')->orWhere('warehouse_id', 0);
+                            });
+                        } else {
+                            $vWsQuery->where('warehouse_id', $warehouseId);
+                        }
+                    }
                     $vWarehouseStocks = $vWsQuery->get();
                     $vTotalBalance = floatval($vWarehouseStocks->sum('quantity') ?? 0);
 
@@ -2513,10 +2522,19 @@ class ReportingController extends Controller
             if ($allowedBranchId && $allowedBranchId !== 'all') {
                 $wsQuery->where('branch_id', $allowedBranchId);
             }
+            if ($warehouseId !== null) {
+                if ($warehouseId === 'shop') {
+                    $wsQuery->where(function ($q) {
+                        $q->whereNull('warehouse_id')->orWhere('warehouse_id', 0);
+                    });
+                } else {
+                    $wsQuery->where('warehouse_id', $warehouseId);
+                }
+            }
             $warehouseStocks = $wsQuery->get();
             $totalBalance = floatval($warehouseStocks->sum('quantity') ?? 0);
 
-            if ($totalBalance == 0) {
+            if ($totalBalance == 0 && $warehouseId === null) {
                 $stQuery = \App\Models\Stock::where('product_id', $product->id);
                 if ($allowedBranchId && $allowedBranchId !== 'all') {
                     $stQuery->where('branch_id', $allowedBranchId);
