@@ -3156,19 +3156,6 @@ public function searchProductsForSalebypagination(Request $request)
                 }
             }
 
-            // Update or create the primary OPENING stock movement (scoped to variant if variantId exists)
-            $existingOpeningQuery = StockMovement::where('product_id', $id)
-                ->where('branch_id', $branchId)
-                ->where('ref_type', 'OPENING');
-            if ($variantId) {
-                $existingOpeningQuery->where('variant_id', $variantId);
-            } elseif (!empty($varTotals)) {
-                $existingOpeningQuery->where('variant_id', array_key_first($varTotals));
-            } else {
-                $existingOpeningQuery->whereNull('variant_id');
-            }
-            $existingOpening = $existingOpeningQuery->first();
-
             $hasWhCol = \Illuminate\Support\Facades\Schema::hasColumn('stock_movements', 'warehouse_id');
             $firstAllocWhId = null;
             if (!empty($allocData)) {
@@ -3177,6 +3164,26 @@ public function searchProductsForSalebypagination(Request $request)
                     $firstAllocWhId = (int) $firstAlloc['warehouse_id'];
                 }
             }
+
+            // Update or create the primary OPENING stock movement (scoped to variant & warehouse)
+            $existingOpeningQuery = StockMovement::where('product_id', $id)
+                ->where('branch_id', $branchId)
+                ->where('ref_type', 'OPENING');
+            if ($hasWhCol) {
+                if ($firstAllocWhId !== null) {
+                    $existingOpeningQuery->where('warehouse_id', $firstAllocWhId);
+                } else {
+                    $existingOpeningQuery->whereNull('warehouse_id');
+                }
+            }
+            if ($variantId) {
+                $existingOpeningQuery->where('variant_id', $variantId);
+            } elseif (!empty($varTotals)) {
+                $existingOpeningQuery->where('variant_id', array_key_first($varTotals));
+            } else {
+                $existingOpeningQuery->whereNull('variant_id');
+            }
+            $existingOpening = $existingOpeningQuery->first();
 
             if ($existingOpening) {
                 if ($newPieces > 0) {
