@@ -975,6 +975,10 @@
                                     <span class="fw-bold text-danger" id="tLineDisc">0.00</span>
                                 </div>
                                 <div class="summary-row">
+                                    <span class="text-muted">Carriage &amp; Freight</span>
+                                    <input type="number" step="0.01" min="0" name="carriage_freight" id="carriageFreightInput" class="form-control form-control-sm text-end fw-bold" style="width: 110px;" value="{{ isset($sale) ? number_format($sale->carriage_freight ?? 0, 2, '.', '') : '0.00' }}" oninput="if(typeof updateGrandTotals==='function') updateGrandTotals();">
+                                </div>
+                                <div class="summary-row">
                                     <span class="fw-bold text-dark">Current Net</span>
                                     <span class="summary-val-net" id="tSub">{{ isset($sale) ? number_format($sale->total_net ?? $sale->sub_total2 ?? 0, 2, '.', '') : '0.00' }}</span>
                                 </div>
@@ -2109,7 +2113,8 @@
                 });
 
                 let overallDisc = toNum($('#walkinDiscountRs').val());
-                let finalNet = Math.max(0, tNet - overallDisc);
+                let carriageFreight = toNum($('#carriageFreightInput').val());
+                let finalNet = Math.max(0, tNet - overallDisc + carriageFreight);
 
                 let isWalkin = $('#walkinToggle').is(':checked');
                 let $firstRv = $('#rvWrapper .rv-amount').first();

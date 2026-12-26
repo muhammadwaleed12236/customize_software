@@ -3228,6 +3228,37 @@ public function finddc($invoice)
                 // 'weight' => $request->weight ?? null,
             ]);
 
+            // Save Carriage & Freight (Outward Carriage) and post to Outward Carriage account ledger
+            $carriageFreight = (float) ($request->input('carriage_freight') ?? 0);
+            if ($carriageFreight > 0 && \Illuminate\Support\Facades\Schema::hasColumn('sales', 'carriage_freight')) {
+                $sale->carriage_freight = $carriageFreight;
+                $sale->save();
+
+                $outwardAcc = \App\Models\Account::where(function ($q) {
+                        $q->where('title', 'like', '%Outward%carriage%')
+                          ->orWhere('title', 'like', '%Carriage%outward%')
+                          ->orWhere('title', 'like', '%carriage%freight%');
+                    })
+                    ->orderByRaw('CASE WHEN branch_id = ? THEN 0 ELSE 1 END', [(int)($sale->branch_id ?? 0)])
+                    ->first();
+
+                if ($outwardAcc) {
+                    \App\Services\VoucherService::postLedgerEntry(
+                        (int) $outwardAcc->id,
+                        'manual',
+                        $sale->invoice_no,
+                        $sale->id,
+                        \Carbon\Carbon::parse($directSaleDateTime)->toDateString(),
+                        'Carriage & Freight (Outward) — Sale Invoice #' . $sale->invoice_no,
+                        0,
+                        $carriageFreight,
+                        auth()->id(),
+                        false,
+                        false
+                    );
+                }
+            }
+
             // Persist optional notify_me value on sale (days integer)
             $notifyDays = (int) ($request->input('notify_me') ?? $request->input('notify_days') ?? 0);
             if ($notifyDays > 0) {
