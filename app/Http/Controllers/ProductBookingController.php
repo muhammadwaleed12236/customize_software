@@ -146,9 +146,9 @@ class ProductBookingController extends Controller
         if ($booking->items && $booking->items->count() > 0) {
             foreach ($booking->items as $item) {
                 $qtyVal   = $item->sales_qty ?? $item->qty ?? 1;
-                $priceVal = $item->sales_price ?? $item->per_price ?? $item->price ?? 0;
+                $priceVal = $item->retail_price ?? $item->sales_price ?? $item->per_price ?? $item->price ?? 0;
                 $discVal  = $item->discount_amount ?? $item->per_discount ?? 0;
-                $totalVal = $item->line_total ?? $item->per_total ?? $item->total ?? ($qtyVal * $priceVal - $discVal);
+                $totalVal = $item->amount ?? $item->line_total ?? $item->per_total ?? $item->total ?? ($qtyVal * $priceVal - $discVal);
                 $bookingItems[] = [
                     'product_id' => $item->product_id,
                     'item_name'  => $item->product?->item_name ?? $item->product?->product_name ?? $item->product_name ?? '',
