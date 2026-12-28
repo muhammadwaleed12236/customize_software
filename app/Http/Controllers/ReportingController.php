@@ -253,7 +253,7 @@ class ReportingController extends Controller
      *    1. Sales            → Debit  (SIN-xxxxx / invoice_no)
      *    2. Sale Returns     → Credit (return_note)
      *    3. Receipt Vouchers → Credit (BRV / cash payment)
-     *    4. Payment Vouchers → Credit (discount / expense against customer)
+     *    4. Payment Vouchers → Debit (payments / refunds TO customer)
      *  Each sale row shows ONE row per sale-item (Qty + Rate).
      *  Gate Pass & DC numbers are looked up from outward_gatepasses.
      *  Running balance is calculated in PHP to stay accurate.
@@ -329,7 +329,7 @@ class ReportingController extends Controller
             $priorReceipts += \App\Services\VoucherService::getPartyAmount($rec, $customerId, 'customer');
         }
 
-        // 4. Prior Payments (Credit - Customer discounts/rebates)
+        // 4. Prior Payments (Debit - Payments / refunds TO customer)
         $priorPaymentsQ = DB::table('payment_vouchers')
             ->where(function ($q) {
                 $q->whereNull('status')->orWhere('status', '!=', 'voided');
@@ -378,7 +378,7 @@ class ReportingController extends Controller
             + (float)$priorJvDebits 
             - (float)$priorReturns 
             - (float)$priorReceipts 
-            - (float)$priorPayments 
+            + (float)$priorPayments 
             - (float)$priorJvCredits
             - (float)$priorCustPurchases;
     }
@@ -709,7 +709,7 @@ class ReportingController extends Controller
         $receiptsRaw = $receiptsQ->get();
 
         // ══════════════════════════════════════════════════════════════════
-        // PART 4 – PAYMENT VOUCHERS  (Discounts / Expenses against customer)
+        // PART 4 – PAYMENT VOUCHERS  (Payments / Refunds TO customer - Debit)
         // ══════════════════════════════════════════════════════════════════
         $paymentVouchersQ = DB::table('payment_vouchers')
             ->where(function ($q) {
@@ -897,10 +897,10 @@ class ReportingController extends Controller
             ];
         }
 
-        // Add Payment Vouchers (discounts, tour expense, etc.)
+        // Add Payment Vouchers (Payments / Refunds TO customer - Debit)
         foreach ($paymentVouchersRaw as $pv) {
-            $creditAmt = \App\Services\VoucherService::getPartyAmount($pv, $customerId, 'customer');
-            if ($creditAmt <= 0) {
+            $debitAmt = \App\Services\VoucherService::getPartyAmount($pv, $customerId, 'customer');
+            if ($debitAmt <= 0) {
                 continue;
             }
 
@@ -947,7 +947,7 @@ class ReportingController extends Controller
                     'account'      => $accountStr,
                     'description'  => strtoupper($desc),
                     'txn_date'     => $pv->receipt_date,
-                    'credit'       => $creditAmt,
+                    'debit'        => $debitAmt,
                     'is_bank'      => $isBank,
                 ],
             ];
@@ -1217,9 +1217,9 @@ class ReportingController extends Controller
                 ];
 
             } elseif ($type === 'payment_voucher') {
-                $credit          = $d['credit'];
-                $runningBalance -= $credit;
-                $totalCredit    += $credit;
+                $debit           = $d['debit'];
+                $runningBalance += $debit;
+                $totalDebit     += $debit;
 
                 $isBank = $d['is_bank'] ?? false;
                 $prefix = $isBank ? 'BP' : 'CP';
@@ -1239,8 +1239,8 @@ class ReportingController extends Controller
                     'item_name'    => $d['account'],
                     'qty'          => null,
                     'rate'         => null,
-                    'debit'        => 0,
-                    'credit'       => $credit,
+                    'debit'        => $debit,
+                    'credit'       => 0,
                     'balance'      => $runningBalance,
                 ];
 
