@@ -137,7 +137,7 @@ class ProductBookingController extends Controller
 
     public function edit($id)
     {
-        $booking = ProductBooking::with('items')->findOrFail($id);
+        $booking = ProductBooking::with(['items.product.brand', 'items.product.unit'])->findOrFail($id);
         $products = Product::get();
         $Customer = Customer::get();
         $salesmen = \App\Models\SalesOfficer::all();
@@ -145,17 +145,21 @@ class ProductBookingController extends Controller
         $bookingItems = [];
         if ($booking->items && $booking->items->count() > 0) {
             foreach ($booking->items as $item) {
+                $qtyVal   = $item->sales_qty ?? $item->qty ?? 1;
+                $priceVal = $item->sales_price ?? $item->per_price ?? $item->price ?? 0;
+                $discVal  = $item->discount_amount ?? $item->per_discount ?? 0;
+                $totalVal = $item->line_total ?? $item->per_total ?? $item->total ?? ($qtyVal * $priceVal - $discVal);
                 $bookingItems[] = [
                     'product_id' => $item->product_id,
-                    'item_name'  => $item->product?->product_name ?? $item->product_name ?? '',
+                    'item_name'  => $item->product?->item_name ?? $item->product?->product_name ?? $item->product_name ?? '',
                     'item_code'  => $item->product_code ?? $item->product?->item_code ?? '',
                     'color'      => is_array($item->color) ? $item->color : json_decode($item->color ?? '[]', true),
-                    'uom'        => $item->brand ?? $item->product?->brand ?? '',
-                    'unit'       => $item->unit ?? $item->product?->unit ?? '',
-                    'price'      => $item->per_price ?? $item->price ?? 0,
-                    'discount'   => $item->per_discount ?? $item->discount_amount ?? 0,
-                    'qty'        => $item->qty ?? 1,
-                    'total'      => $item->per_total ?? $item->total ?? 0,
+                    'uom'        => $item->product?->brand?->name ?? (is_string($item->brand) ? $item->brand : ''),
+                    'unit'       => $item->product?->unit?->name ?? (is_string($item->unit) ? $item->unit : ''),
+                    'price'      => $priceVal,
+                    'discount'   => $discVal,
+                    'qty'        => $qtyVal,
+                    'total'      => $totalVal,
                 ];
             }
         } else {
