@@ -175,11 +175,27 @@
             @endif
         </select>
     </td>
+@php
+    $brandVal = $item['uom'] ?? '';
+    if (is_object($brandVal)) { $brandVal = $brandVal->name ?? ''; }
+    elseif (is_array($brandVal)) { $brandVal = $brandVal['name'] ?? ''; }
+    elseif (is_string($brandVal) && str_starts_with(trim($brandVal), '{')) {
+        $decBrand = json_decode($brandVal, true);
+        if (is_array($decBrand) && isset($decBrand['name'])) $brandVal = $decBrand['name'];
+    }
+    $unitVal = $item['unit'] ?? '';
+    if (is_object($unitVal)) { $unitVal = $unitVal->name ?? ''; }
+    elseif (is_array($unitVal)) { $unitVal = $unitVal['name'] ?? ''; }
+    elseif (is_string($unitVal) && str_starts_with(trim($unitVal), '{')) {
+        $decUnit = json_decode($unitVal, true);
+        if (is_array($decUnit) && isset($decUnit['name'])) $unitVal = $decUnit['name'];
+    }
+@endphp
     <td class="uom border">
-        <input type="text" name="uom[]" class="form-control" value="{{ $item['uom'] ?? '' }}" readonly>
+        <input type="text" name="uom[]" class="form-control" value="{{ $brandVal }}" readonly>
     </td>
     <td class="unit border">
-        <input type="text" name="unit[]" class="form-control" value="{{ $item['unit'] ?? '' }}" readonly>
+        <input type="text" name="unit[]" class="form-control" value="{{ $unitVal }}" readonly>
     </td>
     <td>
         <input type="number" step="0.01" name="price[]" class="form-control price" value="{{ $item['price'] ?? 0 }}">
