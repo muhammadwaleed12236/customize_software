@@ -976,7 +976,7 @@
                                 </div>
                                 <div class="summary-row">
                                     <span class="text-muted">Carriage &amp; Freight</span>
-                                    <input type="number" step="0.01" min="0" name="carriage_freight" id="carriageFreightInput" class="form-control form-control-sm text-end fw-bold" style="width: 110px;" value="{{ isset($sale) ? number_format($sale->carriage_freight ?? 0, 2, '.', '') : '0.00' }}" oninput="if(typeof updateGrandTotals==='function') updateGrandTotals();">
+                                    <input type="number" step="0.01" min="0" name="carriage_freight" id="carriageFreightInput" class="form-control form-control-sm text-end fw-bold" style="width: 110px;" value="{{ isset($sale) ? number_format($sale->carriage_freight ?? 0, 2, '.', '') : '0.00' }}">
                                 </div>
                                 <div class="summary-row">
                                     <span class="fw-bold text-dark">Current Net</span>
@@ -2178,6 +2178,10 @@
                 $('#discountAmount').val(overallDisc.toFixed(2));
                 $('#totalBalance').val(totalPayable.toFixed(2));
             }
+
+            $(document).on('input change keyup', '#carriageFreightInput', function() {
+                updateGrandTotals();
+            });
 
             // Build original edit-mode piece credits so reducing/re-saving existing sales is never blocked
             window.ORIGINAL_EDIT_CREDITS = {};
