@@ -91,10 +91,10 @@
                     <div class="row mb-3">
                         <div class="col-md-6">
                             <label class="form-label fw-bold">Customer:</label>
-                            <select name="customer" class="form-control form-control-sm">
+                            <select name="customer" class="form-control">
                                 <option value="">Select Customer</option>
                                 @foreach ($Customer as $c)
-                                    <option value="{{ $c->id }}" {{ ($booking->customer_id ?? $booking->customer) == $c->id ? 'selected' : '' }}>
+                                    <option value="{{ $c->id }}" {{ ($booking->customer_id ?? $booking->party_id ?? $booking->customer) == $c->id ? 'selected' : '' }}>
                                         {{ $c->customer_name ?? $c->name }}
                                     </option>
                                 @endforeach
@@ -160,7 +160,7 @@
 <tr>
     <td>
         <input type="hidden" name="product_id[]" class="product_id" value="{{ $item['product_id'] ?? '' }}">
-        <input type="text" class="form-control productSearch" value="{{ $item['item_name'] ?? '' }}" autocomplete="off">
+        <input type="text" class="form-control productSearch" value="{{ $item['item_name'] ?? $item['product_name'] ?? $item['name'] ?? '' }}" autocomplete="off">
         <ul class="searchResults list-group mt-1"></ul>
     </td>
     <td class="item_code border">
