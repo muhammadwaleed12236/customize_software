@@ -5074,6 +5074,21 @@ class ReportingController extends Controller
             return strcmp($a['datetime'], $b['datetime']);
         });
 
+        if ($warehouseId !== 'all' && !empty($warehouseId) && $openingInitial == 0 && $warehouseHasStockRow && $endDate >= date('Y-m-d')) {
+            $wsQty = (float) DB::table('warehouse_stocks')
+                ->where('product_id', $productId)
+                ->where('warehouse_id', $warehouseId)
+                ->when($branchId !== 'all' && !empty($branchId), fn($q) => $q->where('branch_id', $branchId))
+                ->when($variantId, fn($q) => $q->where('variant_id', $variantId))
+                ->sum('quantity');
+            $periodNet = array_sum(array_map(fn($e) => (float) $e['in_qty'] - (float) $e['out_qty'], $events));
+            $inferredOpening = $wsQty - ($openingQty + $periodNet);
+            if ($inferredOpening > 0) {
+                $openingQty += $inferredOpening;
+                $openingValue = $openingQty * $costPerPiece;
+            }
+        }
+
         $runningBalance = $openingQty;
         $totalInQty = 0;
         $totalInValue = 0;
