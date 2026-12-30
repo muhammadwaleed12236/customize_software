@@ -4903,7 +4903,25 @@ class ReportingController extends Controller
                 $isTransferOut = ($st->from_warehouse_id == $warehouseId);
                 $isTransferIn  = ($st->to_warehouse_id == $warehouseId || ($st->to_shop && $warehouseId == 1));
 
-                if ($isTransferOut) {
+                if ($isTransferOut && $isTransferIn) {
+                    $events[] = [
+                        'datetime'      => $eventDateTime,
+                        'date'          => date('d-M-Y H:i', strtotime($eventDateTime)),
+                        'type'          => 'Internal Transfer',
+                        'badge'         => 'badge-secondary',
+                        'icon'          => 'fa-exchange-alt',
+                        'ref_no'        => 'TRF-' . $st->id,
+                        'party'         => "From: {$fromName} → To: {$toName}",
+                        'warehouse'     => $fromName,
+                        'in_qty'        => 0,
+                        'in_price'      => 0,
+                        'in_total'      => 0,
+                        'out_qty'       => 0,
+                        'out_price'     => 0,
+                        'out_total'     => 0,
+                        'remarks'       => ($st->remarks ?? '') . " [Transfer Qty: {$qty}]",
+                    ];
+                } elseif ($isTransferOut) {
                     $events[] = [
                         'datetime'      => $eventDateTime,
                         'date'          => date('d-M-Y H:i', strtotime($eventDateTime)),
@@ -4941,7 +4959,7 @@ class ReportingController extends Controller
                     ];
                 }
             } elseif ($branchId !== 'all' && !empty($branchId)) {
-                if ($st->from_branch_id == $branchId && $st->to_branch_id != $branchId) {
+                if ($st->from_branch_id == $branchId && !empty($st->to_branch_id) && $st->to_branch_id != $branchId) {
                     $events[] = [
                         'datetime'      => $eventDateTime,
                         'date'          => date('d-M-Y H:i', strtotime($eventDateTime)),
@@ -4959,7 +4977,7 @@ class ReportingController extends Controller
                         'out_total'     => $qty * $costPerPiece,
                         'remarks'       => $st->remarks ?? 'Transferred Out of Branch',
                     ];
-                } elseif ($st->to_branch_id == $branchId && $st->from_branch_id != $branchId) {
+                } elseif ($st->to_branch_id == $branchId && !empty($st->from_branch_id) && $st->from_branch_id != $branchId) {
                     $events[] = [
                         'datetime'      => $eventDateTime,
                         'date'          => date('d-M-Y H:i', strtotime($eventDateTime)),
