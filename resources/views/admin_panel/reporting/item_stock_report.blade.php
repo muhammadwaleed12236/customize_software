@@ -575,6 +575,8 @@
                                     <th>Item Name</th>
                                     <th class="text-end" style="width: 6%;">Opening</th>
                                     <th class="text-end" style="width: 6%;">Purchased</th>
+                                    <th class="text-end" style="width: 6%; background: #0f766e !important;" title="Transferred In">In</th>
+                                    <th class="text-end" style="width: 6%; background: #991b1b !important;" title="Transferred Out">Out</th>
                                     <th class="text-end" style="width: 8%;">Open. Value</th>
                                     <th class="text-end" style="width: 8%;">Purch. Value</th>
                                     <th class="text-end" style="width: 8%; background: #064e3b !important;" title="Delivered / Dispatched Quantity (دیے کتنے)">Delivered (دیے)</th>
@@ -594,6 +596,8 @@
                                     <th colspan="3" class="text-end font-weight-bold" style="font-family: sans-serif;">Total Stock Summary:</th>
                                     <th class="text-end" id="footOpening">0.00</th>
                                     <th class="text-end" id="footPurchased">0.00</th>
+                                    <th class="text-end text-success" id="footTransferIn">0.00</th>
+                                    <th class="text-end text-danger" id="footTransferOut">0.00</th>
                                     <th class="text-end" id="footOpenValue">Rs. 0.00</th>
                                     <th class="text-end" id="footPurchAmount">Rs. 0.00</th>
                                     <th class="text-end text-success" id="footDelivered">0.00</th>
@@ -882,6 +886,8 @@ $(document).ready(function() {
             let opening     = parseFloat(r.initial_stock || 0);
             let openVal     = parseFloat(r.opening_value || 0);
             let purchased   = parseFloat(r.purchased || 0);
+            let transferIn  = parseFloat(r.transfer_in || 0);
+            let transferOut = parseFloat(r.transfer_out || 0);
             let purchAmt    = parseFloat(r.purchase_amount || 0);
             let sold        = parseFloat(r.sold || 0);
             let saleAmt     = parseFloat(r.sale_amount || 0);
@@ -893,6 +899,8 @@ $(document).ready(function() {
             sumOpening += opening;
             window._sumOpenValue = (window._sumOpenValue || 0) + openVal;
             sumPurchased += purchased;
+            window._sumTransferIn = (window._sumTransferIn || 0) + transferIn;
+            window._sumTransferOut = (window._sumTransferOut || 0) + transferOut;
             sumPurchAmount += purchAmt;
             sumDelivered += sold;
             sumDeliveredAmount += saleAmt;
@@ -954,6 +962,8 @@ $(document).ready(function() {
                     <td>${r.item_name}${packBadge}</td>
                     <td class="text-end">${formatQtyWithCarton(opening)}</td>
                     <td class="text-end">${formatQtyWithCarton(purchased)}</td>
+                    <td class="text-end text-success">${formatQtyWithCarton(transferIn)}</td>
+                    <td class="text-end text-danger">${formatQtyWithCarton(transferOut)}</td>
                     <td class="text-end">Rs. ${parseFloat(r.opening_value || 0).toFixed(2)}</td>
                     <td class="text-end">Rs. ${purchAmt.toFixed(2)}</td>
                     <td class="text-end fw-bold text-success" title="Physically Delivered Qty (دیے گئے)">${formatQtyWithCarton(sold)}</td>
@@ -979,6 +989,8 @@ $(document).ready(function() {
         // ============= UPDATE FOOTER TOTALS =============
         $('#footOpening').text(sumOpening.toFixed(2));
         $('#footPurchased').text(sumPurchased.toFixed(2));
+        $('#footTransferIn').text((window._sumTransferIn || 0).toFixed(2));
+        $('#footTransferOut').text((window._sumTransferOut || 0).toFixed(2));
         $('#footOpenValue').text('Rs. ' + (window._sumOpenValue || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}));
         $('#footPurchAmount').text('Rs. ' + sumPurchAmount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}));
         $('#footDelivered').text(sumDelivered.toFixed(2));

@@ -2579,6 +2579,8 @@ class ReportingController extends Controller
                 ->values()
                 ->toArray();
 
+            $transferIn = 0;
+            $transferOut = 0;
             if ($warehouseId) {
                 $totalBalance = collect($warehouseBreakdown)->sum('qty');
                 $purchased = (float) DB::table('purchase_items')
@@ -2594,7 +2596,36 @@ class ReportingController extends Controller
                     ->when($allowedBranchId && $allowedBranchId !== 'all', fn($q) => $q->where('sales.branch_id', $allowedBranchId))
                     ->when($warehouseId === 'shop', fn($q) => $q->whereNull('sale_items.warehouse_id'), fn($q) => $q->where('sale_items.warehouse_id', $warehouseId))
                     ->sum('sale_items.sales_qty');
-                $openingStock = max(0, $totalBalance - $purchased + $sold);
+
+                if ($warehouseId === 'shop') {
+                    $transferIn = (float) DB::table('stock_transfers')
+                        ->where('product_id', $product->id)
+                        ->whereIn('status', ['approved', 'completed'])
+                        ->where('to_shop', 1)
+                        ->when($allowedBranchId && $allowedBranchId !== 'all', fn($q) => $q->where('to_branch_id', $allowedBranchId))
+                        ->sum('quantity');
+                    $transferOut = (float) DB::table('stock_transfers')
+                        ->where('product_id', $product->id)
+                        ->whereIn('status', ['approved', 'completed'])
+                        ->whereNull('from_warehouse_id')
+                        ->when($allowedBranchId && $allowedBranchId !== 'all', fn($q) => $q->where('from_branch_id', $allowedBranchId))
+                        ->sum('quantity');
+                } else {
+                    $transferIn = (float) DB::table('stock_transfers')
+                        ->where('product_id', $product->id)
+                        ->whereIn('status', ['approved', 'completed'])
+                        ->where('to_warehouse_id', $warehouseId)
+                        ->where(fn($q) => $q->whereNull('from_warehouse_id')->orWhere('from_warehouse_id', '!=', $warehouseId))
+                        ->sum('quantity');
+                    $transferOut = (float) DB::table('stock_transfers')
+                        ->where('product_id', $product->id)
+                        ->whereIn('status', ['approved', 'completed'])
+                        ->where('from_warehouse_id', $warehouseId)
+                        ->where(fn($q) => $q->whereNull('to_warehouse_id')->orWhere('to_warehouse_id', '!=', $warehouseId))
+                        ->sum('quantity');
+                }
+
+                $openingStock = max(0, $totalBalance - $purchased - $transferIn + $transferOut + $sold);
                 $reservedQty = 0;
             } elseif (empty($warehouseBreakdown) && $totalBalance > 0) {
                 $warehouseBreakdown[] = [
@@ -2630,6 +2661,8 @@ class ReportingController extends Controller
                 'opening_value'      => round($openingStock * $wholesalePrice, 2),
                 'purchased'          => $purchased,
                 'purchase_amount'    => $purchaseAmount,
+                'transfer_in'        => $transferIn,
+                'transfer_out'       => $transferOut,
                 'sold'               => $sold,
                 'sale_amount'        => $saleAmount,
                 'reserved_qty'       => $reservedQty,
