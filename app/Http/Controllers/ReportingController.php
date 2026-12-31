@@ -2214,6 +2214,10 @@ class ReportingController extends Controller
         $requestedBranchId = $request->branch_id;
         $warehouseIdRaw = $request->warehouse_id;
         $warehouseId = ($warehouseIdRaw === 'shop') ? 'shop' : (($request->filled('warehouse_id') && $warehouseIdRaw !== 'all') ? (int)$warehouseIdRaw : null);
+        $startDate = $request->filled('start_date') ? $request->start_date : null;
+        $endDate   = $request->filled('end_date') ? $request->end_date : null;
+        $startDt   = $startDate ? $startDate . ' 00:00:00' : null;
+        $endDt     = $endDate ? $endDate . ' 23:59:59' : null;
 
         $productId = null;
         $variantId = null;
@@ -2589,12 +2593,16 @@ class ReportingController extends Controller
                     ->whereNull('purchases.deleted_at')
                     ->when($allowedBranchId && $allowedBranchId !== 'all', fn($q) => $q->where('purchases.branch_id', $allowedBranchId))
                     ->when($warehouseId === 'shop', fn($q) => $q->whereNull('purchase_items.warehouse_id'), fn($q) => $q->where('purchase_items.warehouse_id', $warehouseId))
+                    ->when($startDate, fn($q) => $q->whereRaw('COALESCE(purchases.purchase_date, DATE(purchases.created_at)) >= ?', [$startDate]))
+                    ->when($endDate, fn($q) => $q->whereRaw('COALESCE(purchases.purchase_date, DATE(purchases.created_at)) <= ?', [$endDate]))
                     ->sum('purchase_items.qty');
                 $sold = (float) DB::table('sale_items')
                     ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
                     ->where('sale_items.product_id', $product->id)
                     ->when($allowedBranchId && $allowedBranchId !== 'all', fn($q) => $q->where('sales.branch_id', $allowedBranchId))
                     ->when($warehouseId === 'shop', fn($q) => $q->whereNull('sale_items.warehouse_id'), fn($q) => $q->where('sale_items.warehouse_id', $warehouseId))
+                    ->when($startDt, fn($q) => $q->where('sales.created_at', '>=', $startDt))
+                    ->when($endDt, fn($q) => $q->where('sales.created_at', '<=', $endDt))
                     ->sum('sale_items.sales_qty');
 
                 if ($warehouseId === 'shop') {
@@ -2603,12 +2611,16 @@ class ReportingController extends Controller
                         ->whereIn('status', ['approved', 'completed'])
                         ->where('to_shop', 1)
                         ->when($allowedBranchId && $allowedBranchId !== 'all', fn($q) => $q->where('to_branch_id', $allowedBranchId))
+                        ->when($startDt, fn($q) => $q->whereRaw('COALESCE(transfer_date, created_at) >= ?', [$startDt]))
+                        ->when($endDt, fn($q) => $q->whereRaw('COALESCE(transfer_date, created_at) <= ?', [$endDt]))
                         ->sum('quantity');
                     $transferOut = (float) DB::table('stock_transfers')
                         ->where('product_id', $product->id)
                         ->whereIn('status', ['approved', 'completed'])
                         ->whereNull('from_warehouse_id')
                         ->when($allowedBranchId && $allowedBranchId !== 'all', fn($q) => $q->where('from_branch_id', $allowedBranchId))
+                        ->when($startDt, fn($q) => $q->whereRaw('COALESCE(transfer_date, created_at) >= ?', [$startDt]))
+                        ->when($endDt, fn($q) => $q->whereRaw('COALESCE(transfer_date, created_at) <= ?', [$endDt]))
                         ->sum('quantity');
                 } else {
                     $transferIn = (float) DB::table('stock_transfers')
@@ -2616,12 +2628,16 @@ class ReportingController extends Controller
                         ->whereIn('status', ['approved', 'completed'])
                         ->where('to_warehouse_id', $warehouseId)
                         ->where(fn($q) => $q->whereNull('from_warehouse_id')->orWhere('from_warehouse_id', '!=', $warehouseId))
+                        ->when($startDt, fn($q) => $q->whereRaw('COALESCE(transfer_date, created_at) >= ?', [$startDt]))
+                        ->when($endDt, fn($q) => $q->whereRaw('COALESCE(transfer_date, created_at) <= ?', [$endDt]))
                         ->sum('quantity');
                     $transferOut = (float) DB::table('stock_transfers')
                         ->where('product_id', $product->id)
                         ->whereIn('status', ['approved', 'completed'])
                         ->where('from_warehouse_id', $warehouseId)
                         ->where(fn($q) => $q->whereNull('to_warehouse_id')->orWhere('to_warehouse_id', '!=', $warehouseId))
+                        ->when($startDt, fn($q) => $q->whereRaw('COALESCE(transfer_date, created_at) >= ?', [$startDt]))
+                        ->when($endDt, fn($q) => $q->whereRaw('COALESCE(transfer_date, created_at) <= ?', [$endDt]))
                         ->sum('quantity');
                 }
 

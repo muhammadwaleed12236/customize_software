@@ -487,6 +487,14 @@
                             </button>
                         </div>
                         @endif
+                        <div class="col-md-2">
+                            <label class="f-label">Start Date</label>
+                            <input type="date" id="start_date" class="form-control form-control-sm" style="height: 38px; border: 1.5px solid #cbd5e1; border-radius: 6px;">
+                        </div>
+                        <div class="col-md-2">
+                            <label class="f-label">End Date</label>
+                            <input type="date" id="end_date" class="form-control form-control-sm" style="height: 38px; border: 1.5px solid #cbd5e1; border-radius: 6px;">
+                        </div>
                     </form>
                 </div>
             </div>
@@ -795,7 +803,7 @@ $(document).ready(function() {
     if ($.fn.select2) {
         $('#product_id, #warehouse_id').select2({ width: '100%' });
     }
-    $('#product_id, #warehouse_id, #has_stock').on('change', function() {
+    $('#product_id, #warehouse_id, #has_stock, #start_date, #end_date').on('change', function() {
         $('#btnSearch').click();
     });
     var warehouseDataStore = {}; // ✅ Global storage for warehouse data
@@ -1159,7 +1167,9 @@ $(document).ready(function() {
                 product_id: productId,
                 branch_id: branchId,
                 warehouse_id: $('#warehouse_id').val() || 'all',
-                has_stock: $('#has_stock').is(':checked') ? 1 : 0
+                has_stock: $('#has_stock').is(':checked') ? 1 : 0,
+                start_date: $('#start_date').val() || '',
+                end_date: $('#end_date').val() || ''
             },
             success: function(response) {
                 $('#loader').hide();
