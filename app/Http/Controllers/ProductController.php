@@ -2918,11 +2918,14 @@ public function searchProductsForSalebypagination(Request $request)
         $rawAllocs = $rawAllocsQuery->get();
 
         // Group by warehouse_id (or null for shop) so each location has exactly 1 row
+        // Use opening_qty if recorded (so edit shows original opening stock, not live stock), falling back to quantity for legacy rows
         $currentAllocs = $rawAllocs->groupBy(function($item) {
             return $item->warehouse_id ?: 'shop';
         })->map(function($group) {
             $first = clone $group->first();
-            $first->quantity = $group->sum('quantity');
+            $first->quantity = $group->sum(function($row) {
+                return $row->opening_qty !== null ? (float) $row->opening_qty : (float) $row->quantity;
+            });
             return $first;
         })->values();
 
@@ -3485,9 +3488,10 @@ public function searchProductsForSalebypagination(Request $request)
                 DB::table('warehouse_stocks')
                     ->where('id', $existing->id)
                     ->update([
-                        'quantity'   => $liveQty,
-                        'price'      => $price,
-                        'updated_at' => $now,
+                        'quantity'    => $liveQty,
+                        'opening_qty' => $targetQty,
+                        'price'       => $price,
+                        'updated_at'  => $now,
                     ]);
                 $savedIds[] = $existing->id;
             } else {
@@ -3497,6 +3501,7 @@ public function searchProductsForSalebypagination(Request $request)
                     'product_id'   => $productId,
                     'variant_id'   => $vId,
                     'quantity'     => $liveQty,
+                    'opening_qty'  => $targetQty,
                     'price'        => $price,
                     'created_at'   => $now,
                     'updated_at'   => $now,

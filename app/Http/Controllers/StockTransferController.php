@@ -223,25 +223,29 @@ class StockTransferController extends Controller
                         : "Warehouse #{$toWarehouseId}";
 
                     StockMovement::create([
-                        'product_id' => $productId,
-                        'type'       => 'out',
-                        'qty'        => $qty,
-                        'ref_type'   => 'STOCK_TRANSFER',
-                        'ref_id'     => $transfer->id,
-                        'note'       => "Transfer OUT from {$sourceLabel} to {$destLabel}",
-                        'created_at' => $transferDateTime,
-                        'updated_at' => $transferDateTime,
+                        'product_id'   => $productId,
+                        'branch_id'    => $branchId,
+                        'warehouse_id' => $fromType === 'warehouse' ? $fromLocId : null,
+                        'type'         => 'out',
+                        'qty'          => $qty,
+                        'ref_type'     => 'STOCK_TRANSFER',
+                        'ref_id'       => $transfer->id,
+                        'note'         => "Transfer OUT from {$sourceLabel} to {$destLabel}",
+                        'created_at'   => $transferDateTime,
+                        'updated_at'   => $transferDateTime,
                     ]);
 
                     StockMovement::create([
-                        'product_id' => $productId,
-                        'type'       => 'in',
-                        'qty'        => $qty,
-                        'ref_type'   => 'STOCK_TRANSFER',
-                        'ref_id'     => $transfer->id,
-                        'note'       => "Transfer IN to {$destLabel} from {$sourceLabel}",
-                        'created_at' => $transferDateTime,
-                        'updated_at' => $transferDateTime,
+                        'product_id'   => $productId,
+                        'branch_id'    => $branchId,
+                        'warehouse_id' => $toShop ? null : $toWarehouseId,
+                        'type'         => 'in',
+                        'qty'          => $qty,
+                        'ref_type'     => 'STOCK_TRANSFER',
+                        'ref_id'       => $transfer->id,
+                        'note'         => "Transfer IN to {$destLabel} from {$sourceLabel}",
+                        'created_at'   => $transferDateTime,
+                        'updated_at'   => $transferDateTime,
                     ]);
                 }
             });
